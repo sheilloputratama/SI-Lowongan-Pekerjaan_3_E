@@ -67,15 +67,31 @@ export default function CvManager() {
       {!cvs ? <Spinner /> : cvs.length === 0 ? <Empty>Belum ada CV. Unggah CV pertama kamu.</Empty> : (
         <div className="space-y-3">
           {cvs.map((cv, i) => (
-            <Card key={cv.id} className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="font-medium">{cv.file_name}</p>
-                <p className="text-xs text-slate-500">{cv.file_type.toUpperCase()} • diunggah {fmtDate(cv.uploaded_at)}</p>
+            <Card key={cv.id} className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="font-medium">{cv.file_name}</p>
+                  <p className="text-xs text-slate-500">{cv.file_type.toUpperCase()} • diunggah {fmtDate(cv.uploaded_at)}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {i === 0 && <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800">Dipakai untuk pencocokan</span>}
+                  <button className={`${btnGhost} text-red-600`} onClick={() => setToDelete(cv)}>Hapus</button>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                {i === 0 && <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800">Dipakai untuk pencocokan</span>}
-                <button className={`${btnGhost} text-red-600`} onClick={() => setToDelete(cv)}>Hapus</button>
-              </div>
+              {cv.parsed_data?.keahlian?.length > 0 && (
+                <div className="border-t border-[#dfe5ec]/60 pt-2.5">
+                  <p className="mb-1.5 text-xs font-semibold text-[#1976d2]">
+                    ✨ Keahlian Terdeteksi AI{cv.parsed_data.nama && cv.parsed_data.nama !== "Anonim" ? ` (${cv.parsed_data.nama})` : ""}:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {cv.parsed_data.keahlian.map((skill) => (
+                      <span key={skill} className="rounded-md bg-[#eaf3fc] px-2 py-0.5 text-xs font-medium text-[#1976d2]">
+                        {skill}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </Card>
           ))}
         </div>
