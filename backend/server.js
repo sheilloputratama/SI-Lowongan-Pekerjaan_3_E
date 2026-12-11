@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
@@ -5,11 +7,20 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const { v4: uuidv4 } = require('uuid');
-const path = require('path');
 
 dotenv.config({ path: path.resolve(__dirname, '.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
+const {
+  query,
+  queryOne,
+  execute,
+  withTransaction,
+  parseJson,
+  toEpochMs,
+  testConnection,
+} = require('./db');
+const { seedIfEmpty } = require('./db/seed');
 const {
   MODEL_NAME,
   FALLBACK_MODEL,
@@ -29,156 +40,113 @@ app.use(cors());
 app.use(express.json());
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
-// ---- In-memory DB (seed selaras dengan mockApi & app.py) ----
-let DB = null;
-function seed() {
-  const now = Date.now();
-  const day = 86400000;
-  const users = [
-    { id: 'u1', role: 'company', email: 'hrd@nusantara.test', password: bcrypt.hashSync('password123', 10), full_name: 'Rina HRD', phone: '0274-000000' },
-    { id: 'u2', role: 'seeker', email: 'pelamar@test.test', password: bcrypt.hashSync('password123', 10), full_name: 'Pelamar Demo', phone: '08123456789' },
-    { id: 'u3', role: 'seeker', email: 'rina@test.test', password: bcrypt.hashSync('password123', 10), full_name: 'Rina Pratiwi', phone: '08111111111' },
-    { id: 'u4', role: 'seeker', email: 'budi@test.test', password: bcrypt.hashSync('password123', 10), full_name: 'Budi Santoso', phone: '08222222222' },
-  ];
-  const companies = [
-    {
-      id: 'co1',
-      user_id: 'u1',
-      name: 'PT Nusantara Digital Indonesia',
-      industry: 'Teknologi Informasi',
-      address: 'Yogyakarta',
-      description: 'Perusahaan pengembang perangkat lunak.',
-    },
-  ];
-  const job = (id, title, location, job_type, category, requirements, description, createdAgo, extra = {}) => ({
-    id,
-    company_id: 'co1',
-    company_name: 'PT Nusantara Digital Indonesia',
-    source: 'internal',
-    title,
-    description,
-    requirements,
-    location,
-    job_type,
-    category,
-    contact_info: 'hrd@nusantara.test',
-    external_url: null,
-    status: 'aktif',
-    created_at: now - day * createdAgo,
-    ...extra,
-  });
-  const jobs = [
-    job('j1', 'Front-end Developer', 'Yogyakarta', 'Penuh waktu', 'Teknologi Informasi', 'react, javascript, tailwind css, git', 'Membangun antarmuka web modern dengan React dan Tailwind CSS.', 2),
-    job('j2', 'Back-end Developer', 'Remote', 'Kontrak', 'Teknologi Informasi', 'node.js, sql, docker', 'Mengembangkan REST API dan manajemen basis data.', 5),
-    job('j3', 'Magang Quality Assurance', 'Sleman', 'Magang', 'Teknologi Informasi', 'testing, sql', 'Menguji fungsionalitas aplikasi web dan mobile.', 8),
-    job('j4', 'Customer Service', 'Jakarta', 'Penuh waktu', 'Administrasi', 'komunikasi, microsoft excel', 'Lowongan dari situs mitra eksternal.', 3, {
-      company_id: null,
-      company_name: 'PT Contoh Eksternal',
-      source: 'external',
-      external_url: 'https://example.com/job/customer-service',
-      contact_info: '',
-    }),
-    job('j5', 'Frontend Developer (React)', 'Jakarta / Hybrid', 'Penuh waktu', 'Teknologi Informasi', 'react, tailwind css, javascript es6', 'Lowongan eksternal Karir.com: Menguasai React, Tailwind CSS, JavaScript ES6, pengalaman 1 tahun.', 1, {
-      company_id: null,
-      company_name: 'Mitra Karir.com',
-      source: 'external',
-      external_url: 'https://example.com/job/frontend-react',
-      contact_info: '',
-    }),
-    job('j6', 'Data Scientist Intern', 'Remote', 'Magang', 'Teknologi Informasi', 'python, machine learning, sql, visualisasi data', 'Lowongan eksternal TechInAsia: Mahir Python, dasar Machine Learning, SQL, dan visualisasi data.', 4, {
-      company_id: null,
-      company_name: 'Mitra TechInAsia',
-      source: 'external',
-      external_url: 'https://example.com/job/data-scientist-intern',
-      contact_info: '',
-    }),
-  ];
-  const cv = (id, user_id, file_name, file_type, text, parsed_data) => ({
-    id,
-    user_id,
-    file_name,
-    file_type,
-    extracted_text: text,
-    parsed_data,
-    uploaded_at: now - day * 3,
-  });
-  const cvs = [
-    cv('cv1', 'u2', 'CV_Pelamar_Demo.pdf', 'pdf', 'react javascript sql html css', {
-      nama: 'Pelamar Demo',
-      keahlian: ['React', 'JavaScript', 'SQL', 'HTML', 'CSS'],
-      pengalaman: ['Junior Web Developer (1 tahun)'],
-      pendidikan: ['S1 Teknik Informatika'],
-    }),
-    cv('cv2', 'u3', 'CV_Rina.pdf', 'pdf', 'react javascript tailwind css git', {
-      nama: 'Rina Pratiwi',
-      keahlian: ['React', 'JavaScript', 'Tailwind CSS', 'Git'],
-      pengalaman: ['Frontend Developer Intern (6 bulan)'],
-      pendidikan: ['S1 Teknologi Informasi'],
-    }),
-    cv('cv3', 'u4', 'CV_Budi.docx', 'docx', 'php mysql laravel', {
-      nama: 'Budi Santoso',
-      keahlian: ['PHP', 'MySQL', 'Laravel'],
-      pengalaman: ['Backend PHP Developer (1 tahun)'],
-      pendidikan: ['D3 Manajemen Informatika'],
-    }),
-  ];
-  const application = (id, user_id, cv_id, match_score, status) => ({
-    id,
-    job_id: 'j1',
-    user_id,
-    cv_id,
-    status,
-    match_score,
-    applied_at: now - day,
-  });
-  const applications = [
-    application('a1', 'u4', 'cv3', 0, 'Dikirim'),
-    application('a2', 'u3', 'cv2', 100, 'Ditinjau'),
-    application('a3', 'u2', 'cv1', 50, 'Dikirim'),
-  ];
-  return { users, companies, jobs, cvs, applications, poster_scans: [] };
+const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+// ---- Formatters & DB Helpers ----
+function formatJob(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    company_id: row.company_id ?? null,
+    company_name: row.company_name,
+    source: row.source,
+    title: row.title,
+    description: row.description || '',
+    requirements: row.requirements || '',
+    location: row.location || '',
+    job_type: row.job_type || '',
+    category: row.category || '',
+    contact_info: row.contact_info || '',
+    external_url: row.external_url ?? null,
+    status: row.status,
+    created_at: toEpochMs(row.created_at),
+  };
 }
 
-function loadDB() {
-  if (!DB) DB = seed();
-}
-function saveDB() {
-  /* in-memory */
+function formatCv(row, includeText = false) {
+  if (!row) return null;
+  const base = {
+    id: row.id,
+    user_id: row.user_id,
+    file_name: row.file_name,
+    file_type: row.file_type,
+    parsed_data: parseJson(row.parsed_data),
+    uploaded_at: toEpochMs(row.uploaded_at),
+  };
+  if (includeText) {
+    base.extracted_text = row.extracted_text || '';
+  }
+  return base;
 }
 
-// ---- Helper utilities ----
-function norm(s) {
-  return String(s || '').toLowerCase().trim();
-}
-function latestCv(userId) {
-  const list = DB.cvs.filter((c) => c.user_id === userId).sort((a, b) => b.uploaded_at - a.uploaded_at);
-  return list[0] || null;
+async function getCompanyByUserId(userId) {
+  return queryOne(
+    'SELECT id, user_id, name, industry, address, description, website FROM companies WHERE user_id = ?',
+    [userId]
+  );
 }
 
-function optionalUserFromHeader(req) {
+async function getLatestCv(userId) {
+  const row = await queryOne(
+    'SELECT id, user_id, file_name, file_type, extracted_text, parsed_data, uploaded_at FROM cvs WHERE user_id = ? ORDER BY uploaded_at DESC LIMIT 1',
+    [userId]
+  );
+  return formatCv(row, true);
+}
+
+/**
+ * Menyimpan hasil perhitungan match ke tabel match_results (upsert per cv_id + job_id).
+ */
+async function persistMatchResults(matches) {
+  const valid = matches.filter((m) => m && m.cv_id && m.job_id);
+  if (!valid.length) return;
+  for (const m of valid) {
+    await execute(
+      `INSERT INTO match_results (id, cv_id, job_id, score, matched_skills, missing_skills, reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         score = VALUES(score),
+         matched_skills = VALUES(matched_skills),
+         missing_skills = VALUES(missing_skills),
+         reason = VALUES(reason),
+         created_at = CURRENT_TIMESTAMP`,
+      [
+        uuidv4(),
+        m.cv_id,
+        m.job_id,
+        Number(m.score ?? 0),
+        JSON.stringify(m.matched_skills || []),
+        JSON.stringify(m.missing_skills || []),
+        m.summary || null,
+      ]
+    );
+  }
+}
+
+async function optionalUserFromHeader(req) {
   const token = req.headers.authorization?.split(' ')[1];
   if (!token) return null;
   try {
     const payload = jwt.verify(token, JWT_SECRET);
-    return DB.users.find((u) => u.id === payload.id) || null;
+    return await queryOne('SELECT id, role, email, full_name, phone FROM users WHERE id = ?', [payload.id]);
   } catch {
     return null;
   }
 }
 
-function authMiddleware(req, res, next) {
+const authMiddleware = asyncHandler(async (req, res, next) => {
   const auth = req.headers.authorization?.split(' ')[1];
   if (!auth) return res.status(401).json({ message: 'Token diperlukan' });
   try {
     const payload = jwt.verify(auth, JWT_SECRET);
-    const user = DB.users.find((u) => u.id === payload.id);
-    if (!user) throw new Error('User tidak ditemukan');
+    const user = await queryOne('SELECT id, role, email, full_name, phone FROM users WHERE id = ?', [payload.id]);
+    if (!user) return res.status(401).json({ message: 'User tidak ditemukan' });
     req.user = user;
     next();
   } catch (e) {
     return res.status(401).json({ message: e.message });
   }
-}
+});
 
 // ---- Multer config for uploads ----
 const upload = multer({
@@ -187,28 +155,64 @@ const upload = multer({
 });
 
 // ---- Health check ----
-app.get('/api/health', (req, res) => {
+app.get('/api/health', asyncHandler(async (req, res) => {
+  const dbConnected = await testConnection();
   res.json({
-    status: 'ok',
+    status: dbConnected ? 'ok' : 'degraded',
+    db_connected: dbConnected,
     ai_enabled: isAiEnabled(),
     model: MODEL_NAME,
     fallback_models: [FALLBACK_MODEL, FAST_FLASH_MODEL],
   });
-});
+}));
 
 // ---- Auth routes ----
-app.post('/api/auth/register', (req, res) => {
-  loadDB();
+app.post('/api/auth/register', asyncHandler(async (req, res) => {
   const { role, email, password, full_name, phone, company_name, industry, address } = req.body;
-  const normEmail = email.trim().toLowerCase();
-  if (DB.users.some((u) => u.email === normEmail)) return res.status(400).json({ message: 'Email sudah terdaftar' });
-  const user = { id: uuidv4(), role, email: normEmail, password: bcrypt.hashSync(password, 10), full_name, phone: phone || '' };
-  DB.users.push(user);
-  if (role === 'company') {
-    DB.companies.push({ id: uuidv4(), user_id: user.id, name: company_name, industry: industry || '', address: address || '', description: '' });
+  if (!email || !password || !full_name || !['seeker', 'company'].includes(role)) {
+    return res.status(400).json({ message: 'Data registrasi tidak lengkap atau role tidak valid' });
   }
+  if (role === 'company' && !company_name) {
+    return res.status(400).json({ message: 'Nama perusahaan wajib diisi' });
+  }
+
+  const normEmail = email.trim().toLowerCase();
+  const exists = await queryOne('SELECT id FROM users WHERE email = ?', [normEmail]);
+  if (exists) return res.status(400).json({ message: 'Email sudah terdaftar' });
+
+  const user = {
+    id: uuidv4(),
+    role,
+    email: normEmail,
+    password_hash: bcrypt.hashSync(password, 10),
+    full_name: full_name.trim(),
+    phone: phone || '',
+  };
+
+  let company = null;
+  await withTransaction(async (conn) => {
+    await conn.execute(
+      'INSERT INTO users (id, role, email, password_hash, full_name, phone) VALUES (?, ?, ?, ?, ?, ?)',
+      [user.id, user.role, user.email, user.password_hash, user.full_name, user.phone]
+    );
+    if (role === 'company') {
+      company = {
+        id: uuidv4(),
+        user_id: user.id,
+        name: company_name.trim(),
+        industry: industry || '',
+        address: address || '',
+        description: '',
+        website: '',
+      };
+      await conn.execute(
+        'INSERT INTO companies (id, user_id, name, industry, address, description, website) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [company.id, company.user_id, company.name, company.industry, company.address, company.description, company.website]
+      );
+    }
+  });
+
   const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '7d' });
-  saveDB();
   res.json({
     token,
     user: {
@@ -217,17 +221,25 @@ app.post('/api/auth/register', (req, res) => {
       email: user.email,
       full_name: user.full_name,
       phone: user.phone,
-      company: role === 'company' ? DB.companies.find((c) => c.user_id === user.id) : null,
+      company,
     },
   });
-});
+}));
 
-app.post('/api/auth/login', (req, res) => {
-  loadDB();
+app.post('/api/auth/login', asyncHandler(async (req, res) => {
   const { email, password } = req.body;
+  if (!email || !password) {
+    return res.status(400).json({ message: 'Email dan password wajib diisi' });
+  }
   const normEmail = email.trim().toLowerCase();
-  const u = DB.users.find((x) => x.email === normEmail && bcrypt.compareSync(password, x.password));
-  if (!u) return res.status(400).json({ message: 'Email atau password salah' });
+  const u = await queryOne(
+    'SELECT id, role, email, password_hash, full_name, phone FROM users WHERE email = ?',
+    [normEmail]
+  );
+  if (!u || !bcrypt.compareSync(password, u.password_hash)) {
+    return res.status(400).json({ message: 'Email atau password salah' });
+  }
+  const company = u.role === 'company' ? await getCompanyByUserId(u.id) : null;
   const token = jwt.sign({ id: u.id }, JWT_SECRET, { expiresIn: '7d' });
   res.json({
     token,
@@ -237,66 +249,72 @@ app.post('/api/auth/login', (req, res) => {
       email: u.email,
       full_name: u.full_name,
       phone: u.phone,
-      company: u.role === 'company' ? DB.companies.find((c) => c.user_id === u.id) : null,
+      company,
     },
   });
-});
+}));
 
-app.get('/api/auth/me', authMiddleware, (req, res) => {
+app.get('/api/auth/me', authMiddleware, asyncHandler(async (req, res) => {
   const user = req.user;
-  const company = user.role === 'company' ? DB.companies.find((c) => c.user_id === user.id) : null;
-  res.json({ id: user.id, role: user.role, email: user.email, full_name: user.full_name, phone: user.phone, company });
-});
+  const company = user.role === 'company' ? await getCompanyByUserId(user.id) : null;
+  res.json({
+    id: user.id,
+    role: user.role,
+    email: user.email,
+    full_name: user.full_name,
+    phone: user.phone,
+    company,
+  });
+}));
 
 // ---- Profile ----
-app.get('/api/profile', authMiddleware, (req, res) => {
+app.get('/api/profile', authMiddleware, asyncHandler(async (req, res) => {
   const u = req.user;
   if (u.role === 'company') {
-    const c = DB.companies.find((c) => c.user_id === u.id);
+    const c = await getCompanyByUserId(u.id);
     return res.json({
       full_name: u.full_name,
       phone: u.phone,
       email: u.email,
-      company_name: c?.name,
-      industry: c?.industry,
-      address: c?.address,
-      description: c?.description,
+      company_name: c?.name || '',
+      industry: c?.industry || '',
+      address: c?.address || '',
+      description: c?.description || '',
     });
   }
   res.json({ full_name: u.full_name, phone: u.phone, email: u.email });
-});
+}));
 
-app.put('/api/profile', authMiddleware, (req, res) => {
+app.put('/api/profile', authMiddleware, asyncHandler(async (req, res) => {
   const u = req.user;
   const p = req.body;
-  u.full_name = p.full_name;
-  u.phone = p.phone || '';
-  if (u.role === 'company') {
-    const c = DB.companies.find((c) => c.user_id === u.id);
-    if (c) {
-      c.name = p.company_name;
-      c.industry = p.industry || '';
-      c.address = p.address || '';
-      c.description = p.description || '';
+  await withTransaction(async (conn) => {
+    await conn.execute('UPDATE users SET full_name = ?, phone = ? WHERE id = ?', [
+      p.full_name,
+      p.phone || '',
+      u.id,
+    ]);
+    if (u.role === 'company') {
+      await conn.execute(
+        'UPDATE companies SET name = ?, industry = ?, address = ?, description = ? WHERE user_id = ?',
+        [p.company_name, p.industry || '', p.address || '', p.description || '', u.id]
+      );
     }
-  }
-  saveDB();
+  });
   res.json({ message: 'Profile updated' });
-});
+}));
 
 // ---- CV (Ekstraksi PDF/DOCX + Gemini CVData) ----
-app.get('/api/cvs', authMiddleware, (req, res) => {
-  loadDB();
+app.get('/api/cvs', authMiddleware, asyncHandler(async (req, res) => {
   if (req.user.role !== 'seeker') return res.status(403).json({ message: 'Akses ditolak' });
-  const list = DB.cvs
-    .filter((c) => c.user_id === req.user.id)
-    .sort((a, b) => b.uploaded_at - a.uploaded_at)
-    .map(({ extracted_text, ...c }) => c);
-  res.json(list);
-});
+  const rows = await query(
+    'SELECT id, user_id, file_name, file_type, parsed_data, uploaded_at FROM cvs WHERE user_id = ? ORDER BY uploaded_at DESC',
+    [req.user.id]
+  );
+  res.json(rows.map((r) => formatCv(r, false)));
+}));
 
-app.post('/api/cvs', authMiddleware, upload.single('file'), async (req, res) => {
-  loadDB();
+app.post('/api/cvs', authMiddleware, upload.single('file'), asyncHandler(async (req, res) => {
   if (req.user.role !== 'seeker') return res.status(403).json({ message: 'Akses ditolak' });
   const file = req.file;
   if (!file) return res.status(400).json({ message: 'Berkas CV wajib diunggah' });
@@ -304,62 +322,90 @@ app.post('/api/cvs', authMiddleware, upload.single('file'), async (req, res) => 
   const fileType = path.extname(file.originalname).toLowerCase().replace('.', '');
   try {
     const extraction = await extractCvFromFile(file.path, fileType);
-    const newCv = {
-      id: uuidv4(),
-      user_id: req.user.id,
-      file_name: file.originalname,
-      file_type: fileType,
-      extracted_text: extraction.extracted_text,
-      parsed_data: extraction.parsed_data,
-      uploaded_at: Date.now(),
-    };
-    DB.cvs.push(newCv);
-    saveDB();
+    const id = uuidv4();
+    const uploadedAt = new Date();
+    await execute(
+      `INSERT INTO cvs (id, user_id, file_name, file_path, file_type, extracted_text, parsed_data, uploaded_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        req.user.id,
+        file.originalname,
+        file.path,
+        fileType,
+        extraction.extracted_text,
+        extraction.parsed_data ? JSON.stringify(extraction.parsed_data) : null,
+        uploadedAt,
+      ]
+    );
     res.json({
       message: extraction.used_ai ? 'CV diunggah dan berhasil diekstrak oleh AI' : 'CV uploaded',
       cv: {
-        id: newCv.id,
-        file_name: newCv.file_name,
-        file_type: newCv.file_type,
-        parsed_data: newCv.parsed_data,
-        uploaded_at: newCv.uploaded_at,
+        id,
+        file_name: file.originalname,
+        file_type: fileType,
+        parsed_data: extraction.parsed_data,
+        uploaded_at: uploadedAt.getTime(),
       },
     });
   } catch (err) {
+    fs.unlink(file.path, () => {});
     res.status(500).json({ message: `Gagal memproses CV: ${err.message}` });
   }
-});
+}));
 
-app.delete('/api/cvs/:id', authMiddleware, (req, res) => {
-  loadDB();
+app.delete('/api/cvs/:id', authMiddleware, asyncHandler(async (req, res) => {
   if (req.user.role !== 'seeker') return res.status(403).json({ message: 'Akses ditolak' });
   const { id } = req.params;
-  if (DB.applications.some((a) => a.cv_id === id)) {
+  const used = await queryOne('SELECT id FROM applications WHERE cv_id = ? LIMIT 1', [id]);
+  if (used) {
     return res.status(400).json({ message: 'CV ini dipakai pada lamaran dan tidak bisa dihapus' });
   }
-  DB.cvs = DB.cvs.filter((c) => !(c.id === id && c.user_id === req.user.id));
-  saveDB();
+  const existing = await queryOne('SELECT id, file_path FROM cvs WHERE id = ? AND user_id = ?', [id, req.user.id]);
+  if (!existing) return res.status(404).json({ message: 'CV tidak ditemukan' });
+
+  await execute('DELETE FROM cvs WHERE id = ? AND user_id = ?', [id, req.user.id]);
+  if (existing.file_path) fs.unlink(existing.file_path, () => {});
   res.json({ message: 'CV dihapus' });
-});
+}));
 
 // ---- Jobs (search + AI batch recommendation) ----
-app.get('/api/jobs', async (req, res) => {
-  loadDB();
-  const u = optionalUserFromHeader(req);
-  const cv = u && u.role === 'seeker' ? latestCv(u.id) : null;
+app.get('/api/jobs', asyncHandler(async (req, res) => {
+  const u = await optionalUserFromHeader(req);
+  const cv = u && u.role === 'seeker' ? await getLatestCv(u.id) : null;
   const { q = '', location = '', job_type = '', category = '', sort_by = 'terbaru' } = req.query;
-  const s = norm(q);
 
-  const filtered = DB.jobs
-    .filter((j) => j.status === 'aktif' && j.source !== 'poster')
-    .filter((j) => !s || [j.title, j.company_name, j.requirements].some((t) => norm(t).includes(s)))
-    .filter((j) => !location || norm(j.location).includes(norm(location)))
-    .filter((j) => !job_type || j.job_type === job_type)
-    .filter((j) => !category || j.category === category);
+  const conditions = ["status = 'aktif'", "source != 'poster'"];
+  const params = [];
+
+  if (q.trim()) {
+    const like = `%${q.trim()}%`;
+    conditions.push('(title LIKE ? OR company_name LIKE ? OR requirements LIKE ?)');
+    params.push(like, like, like);
+  }
+  if (location.trim()) {
+    conditions.push('location LIKE ?');
+    params.push(`%${location.trim()}%`);
+  }
+  if (job_type) {
+    conditions.push('job_type = ?');
+    params.push(job_type);
+  }
+  if (category) {
+    conditions.push('category = ?');
+    params.push(category);
+  }
+
+  const rawRows = await query(
+    `SELECT * FROM jobs WHERE ${conditions.join(' AND ')} ORDER BY created_at DESC`,
+    params
+  );
+  const filtered = rawRows.map(formatJob);
 
   let matchMap = new Map();
   if (cv && filtered.length) {
     matchMap = await matchBatch([cv], filtered, 'jobs');
+    await persistMatchResults([...matchMap.values()]);
   }
 
   const rows = filtered.map((j, idx) => ({
@@ -370,146 +416,220 @@ app.get('/api/jobs', async (req, res) => {
   const sorted =
     sort_by === 'skor' && cv
       ? rows.sort((a, b) => (b.match_score ?? -1) - (a.match_score ?? -1))
-      : rows.sort((a, b) => b.created_at - a.created_at);
+      : rows;
 
   res.json(sorted);
-});
+}));
 
-app.get('/api/jobs/:id', async (req, res) => {
-  loadDB();
-  const job = DB.jobs.find((j) => j.id === req.params.id);
-  if (!job) return res.status(404).json({ message: 'Lowongan pekerjaan tidak ditemukan' });
+app.get('/api/jobs/:id', asyncHandler(async (req, res) => {
+  const row = await queryOne('SELECT * FROM jobs WHERE id = ?', [req.params.id]);
+  if (!row) return res.status(404).json({ message: 'Lowongan pekerjaan tidak ditemukan' });
+  const job = formatJob(row);
 
-  const u = optionalUserFromHeader(req);
+  const u = await optionalUserFromHeader(req);
   const seeker = u && u.role === 'seeker' ? u : null;
   let match = null;
   if (seeker) {
-    const cv = latestCv(seeker.id);
-    match = cv ? await matchSingle(cv, job) : null;
+    const cv = await getLatestCv(seeker.id);
+    if (cv) {
+      match = await matchSingle(cv, job);
+      if (match) await persistMatchResults([match]);
+    }
   }
 
-  const applied = Boolean(seeker && DB.applications.some((a) => a.job_id === job.id && a.user_id === seeker.id));
-  res.json({ ...job, match, applied });
-});
+  const existingApp = seeker
+    ? await queryOne('SELECT id FROM applications WHERE job_id = ? AND user_id = ? LIMIT 1', [job.id, seeker.id])
+    : null;
+  res.json({ ...job, match, applied: Boolean(existingApp) });
+}));
 
 // ---- Company CRUD ----
-app.get('/api/company/jobs', authMiddleware, (req, res) => {
-  loadDB();
+app.get('/api/company/jobs', authMiddleware, asyncHandler(async (req, res) => {
   if (req.user.role !== 'company') return res.status(403).json({ message: 'Akses ditolak' });
-  const comp = DB.companies.find((c) => c.user_id === req.user.id);
-  const list = DB.jobs
-    .filter((j) => j.company_id === comp.id)
-    .sort((a, b) => b.created_at - a.created_at)
-    .map((j) => ({ ...j, applicant_count: DB.applications.filter((a) => a.job_id === j.id).length }));
-  res.json(list);
-});
+  const comp = await getCompanyByUserId(req.user.id);
+  if (!comp) return res.status(404).json({ message: 'Profil perusahaan tidak ditemukan' });
 
-app.get('/api/company/jobs/:id', authMiddleware, (req, res) => {
-  loadDB();
-  if (req.user.role !== 'company') return res.status(403).json({ message: 'Akses ditolak' });
-  const comp = DB.companies.find((c) => c.user_id === req.user.id);
-  const job = DB.jobs.find((j) => j.id === req.params.id && j.company_id === comp.id);
-  if (!job) return res.status(404).json({ message: 'Lowongan pekerjaan tidak ditemukan' });
-  res.json(job);
-});
+  const rows = await query(
+    `SELECT j.*, COUNT(a.id) AS applicant_count
+     FROM jobs j
+     LEFT JOIN applications a ON a.job_id = j.id
+     WHERE j.company_id = ?
+     GROUP BY j.id
+     ORDER BY j.created_at DESC`,
+    [comp.id]
+  );
+  res.json(rows.map((r) => ({ ...formatJob(r), applicant_count: Number(r.applicant_count || 0) })));
+}));
 
-app.post('/api/company/jobs', authMiddleware, (req, res) => {
-  loadDB();
+app.get('/api/company/jobs/:id', authMiddleware, asyncHandler(async (req, res) => {
   if (req.user.role !== 'company') return res.status(403).json({ message: 'Akses ditolak' });
-  const comp = DB.companies.find((c) => c.user_id === req.user.id);
+  const comp = await getCompanyByUserId(req.user.id);
+  const row = comp
+    ? await queryOne('SELECT * FROM jobs WHERE id = ? AND company_id = ?', [req.params.id, comp.id])
+    : null;
+  if (!row) return res.status(404).json({ message: 'Lowongan pekerjaan tidak ditemukan' });
+  res.json(formatJob(row));
+}));
+
+app.post('/api/company/jobs', authMiddleware, asyncHandler(async (req, res) => {
+  if (req.user.role !== 'company') return res.status(403).json({ message: 'Akses ditolak' });
+  const comp = await getCompanyByUserId(req.user.id);
+  if (!comp) return res.status(404).json({ message: 'Profil perusahaan tidak ditemukan' });
+
   const p = req.body;
-  const job = { ...p, id: uuidv4(), company_id: comp.id, company_name: comp.name, source: 'internal', external_url: null, created_at: Date.now() };
-  DB.jobs.push(job);
-  saveDB();
-  res.json(job);
-});
+  const id = uuidv4();
+  const createdAt = new Date();
+  const status = p.status === 'ditutup' ? 'ditutup' : 'aktif';
 
-app.put('/api/company/jobs/:id', authMiddleware, (req, res) => {
-  loadDB();
-  if (req.user.role !== 'company') return res.status(403).json({ message: 'Akses ditolak' });
-  const comp = DB.companies.find((c) => c.user_id === req.user.id);
-  const job = DB.jobs.find((j) => j.id === req.params.id && j.company_id === comp.id);
-  if (!job) return res.status(404).json({ message: 'Lowongan pekerjaan tidak ditemukan' });
-  Object.assign(job, req.body);
-  saveDB();
-  res.json(job);
-});
+  await execute(
+    `INSERT INTO jobs
+      (id, company_id, company_name, source, title, description, requirements, location, job_type, category, contact_info, external_url, status, created_at)
+     VALUES (?, ?, ?, 'internal', ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+    [
+      id,
+      comp.id,
+      comp.name,
+      p.title,
+      p.description || '',
+      p.requirements || '',
+      p.location || '',
+      p.job_type || 'Penuh waktu',
+      p.category || 'Lainnya',
+      p.contact_info || '',
+      status,
+      createdAt,
+    ]
+  );
 
-app.delete('/api/company/jobs/:id', authMiddleware, (req, res) => {
-  loadDB();
+  const created = await queryOne('SELECT * FROM jobs WHERE id = ?', [id]);
+  res.json(formatJob(created));
+}));
+
+app.put('/api/company/jobs/:id', authMiddleware, asyncHandler(async (req, res) => {
   if (req.user.role !== 'company') return res.status(403).json({ message: 'Akses ditolak' });
-  const comp = DB.companies.find((c) => c.user_id === req.user.id);
-  DB.jobs = DB.jobs.filter((j) => !(j.id === req.params.id && j.company_id === comp.id));
-  DB.applications = DB.applications.filter((a) => a.job_id !== req.params.id);
-  saveDB();
+  const comp = await getCompanyByUserId(req.user.id);
+  const existing = comp
+    ? await queryOne('SELECT * FROM jobs WHERE id = ? AND company_id = ?', [req.params.id, comp.id])
+    : null;
+  if (!existing) return res.status(404).json({ message: 'Lowongan pekerjaan tidak ditemukan' });
+
+  const p = req.body;
+  const nextStatus = p.status !== undefined ? (p.status === 'ditutup' ? 'ditutup' : 'aktif') : existing.status;
+  await execute(
+    `UPDATE jobs
+     SET title = ?, description = ?, requirements = ?, location = ?, job_type = ?, category = ?, contact_info = ?, status = ?
+     WHERE id = ? AND company_id = ?`,
+    [
+      p.title ?? existing.title,
+      p.description ?? existing.description,
+      p.requirements ?? existing.requirements,
+      p.location ?? existing.location,
+      p.job_type ?? existing.job_type,
+      p.category ?? existing.category,
+      p.contact_info ?? existing.contact_info,
+      nextStatus,
+      req.params.id,
+      comp.id,
+    ]
+  );
+
+  const updated = await queryOne('SELECT * FROM jobs WHERE id = ?', [req.params.id]);
+  res.json(formatJob(updated));
+}));
+
+app.delete('/api/company/jobs/:id', authMiddleware, asyncHandler(async (req, res) => {
+  if (req.user.role !== 'company') return res.status(403).json({ message: 'Akses ditolak' });
+  const comp = await getCompanyByUserId(req.user.id);
+  if (!comp) return res.status(404).json({ message: 'Profil perusahaan tidak ditemukan' });
+  await execute('DELETE FROM jobs WHERE id = ? AND company_id = ?', [req.params.id, comp.id]);
   res.json({ message: 'Job dihapus' });
-});
+}));
 
 // ---- Applications & AI Candidate Ranking ----
-app.post('/api/jobs/:id/apply', authMiddleware, async (req, res) => {
-  loadDB();
+app.post('/api/jobs/:id/apply', authMiddleware, asyncHandler(async (req, res) => {
   if (req.user.role !== 'seeker') return res.status(403).json({ message: 'Akses ditolak' });
-  const job = DB.jobs.find((j) => j.id === req.params.id);
-  if (!job) return res.status(404).json({ message: 'Lowongan pekerjaan tidak ditemukan' });
-  if (job.source !== 'internal' || job.status !== 'aktif') return res.status(400).json({ message: 'Lowongan ini tidak menerima lamaran' });
-  if (DB.applications.some((a) => a.job_id === job.id && a.user_id === req.user.id)) return res.status(400).json({ message: 'Kamu sudah melamar lowongan ini' });
+  const jobRow = await queryOne('SELECT * FROM jobs WHERE id = ?', [req.params.id]);
+  if (!jobRow) return res.status(404).json({ message: 'Lowongan pekerjaan tidak ditemukan' });
+  if (jobRow.source !== 'internal' || jobRow.status !== 'aktif') {
+    return res.status(400).json({ message: 'Lowongan ini tidak menerima lamaran' });
+  }
+
+  const already = await queryOne(
+    'SELECT id FROM applications WHERE job_id = ? AND user_id = ? LIMIT 1',
+    [jobRow.id, req.user.id]
+  );
+  if (already) return res.status(400).json({ message: 'Kamu sudah melamar lowongan ini' });
 
   const { cv_id } = req.body;
-  const cv = DB.cvs.find((c) => c.id === cv_id && c.user_id === req.user.id);
-  if (!cv) return res.status(400).json({ message: 'Pilih CV terlebih dahulu' });
+  const cvRow = await queryOne('SELECT * FROM cvs WHERE id = ? AND user_id = ?', [cv_id, req.user.id]);
+  if (!cvRow) return res.status(400).json({ message: 'Pilih CV terlebih dahulu' });
 
+  const job = formatJob(jobRow);
+  const cv = formatCv(cvRow, true);
   const match = await matchSingle(cv, job);
-  DB.applications.push({
-    id: uuidv4(),
-    job_id: job.id,
-    user_id: req.user.id,
-    cv_id,
-    status: 'Dikirim',
-    match_score: match?.score ?? 0,
-    applied_at: Date.now(),
-  });
-  saveDB();
+  if (match) await persistMatchResults([match]);
+
+  await execute(
+    `INSERT INTO applications (id, job_id, user_id, cv_id, status, match_score)
+     VALUES (?, ?, ?, ?, 'Dikirim', ?)`,
+    [uuidv4(), job.id, req.user.id, cv_id, match?.score ?? 0]
+  );
   res.json({ message: 'Lamaran berhasil' });
-});
+}));
 
-app.get('/api/applications/me', authMiddleware, (req, res) => {
-  loadDB();
+app.get('/api/applications/me', authMiddleware, asyncHandler(async (req, res) => {
   if (req.user.role !== 'seeker') return res.status(403).json({ message: 'Akses ditolak' });
-  const list = DB.applications
-    .filter((a) => a.user_id === req.user.id)
-    .sort((a, b) => b.applied_at - a.applied_at)
-    .map((a) => {
-      const j = DB.jobs.find((j) => j.id === a.job_id) || {};
-      return {
-        ...a,
-        job_title: j.title || '(DIHAPUS)',
-        company_name: j.company_name || '-',
-        cv_file_name: (DB.cvs.find((c) => c.id === a.cv_id) || {}).file_name || '-',
-      };
-    });
-  res.json(list);
-});
+  const rows = await query(
+    `SELECT a.*, COALESCE(j.title, '(DIHAPUS)') AS job_title, COALESCE(j.company_name, '-') AS company_name, COALESCE(c.file_name, '-') AS cv_file_name
+     FROM applications a
+     LEFT JOIN jobs j ON j.id = a.job_id
+     LEFT JOIN cvs c ON c.id = a.cv_id
+     WHERE a.user_id = ?
+     ORDER BY a.applied_at DESC`,
+    [req.user.id]
+  );
+  res.json(rows.map((r) => ({ ...r, applied_at: toEpochMs(r.applied_at) })));
+}));
 
-app.get('/api/company/jobs/:id/applicants', authMiddleware, async (req, res) => {
-  loadDB();
+app.get('/api/company/jobs/:id/applicants', authMiddleware, asyncHandler(async (req, res) => {
   if (req.user.role !== 'company') return res.status(403).json({ message: 'Akses ditolak' });
-  const comp = DB.companies.find((c) => c.user_id === req.user.id);
-  const job = DB.jobs.find((j) => j.id === req.params.id && j.company_id === comp.id);
-  if (!job) return res.status(404).json({ message: 'Lowongan pekerjaan tidak ditemukan' });
+  const comp = await getCompanyByUserId(req.user.id);
+  const jobRow = comp
+    ? await queryOne('SELECT * FROM jobs WHERE id = ? AND company_id = ?', [req.params.id, comp.id])
+    : null;
+  if (!jobRow) return res.status(404).json({ message: 'Lowongan pekerjaan tidak ditemukan' });
+  const job = formatJob(jobRow);
 
-  const jobApps = DB.applications.filter((a) => a.job_id === job.id);
-  const appWithCvs = jobApps.map((a) => ({
-    app: a,
-    seeker: DB.users.find((u) => u.id === a.user_id),
-    cv: DB.cvs.find((c) => c.id === a.cv_id),
-  }));
+  const rows = await query(
+    `SELECT a.*, u.full_name AS seeker_full_name, u.email AS seeker_email, u.phone AS seeker_phone,
+            c.id AS cv_row_id, c.user_id AS cv_user_id, c.file_name AS cv_file_name, c.file_type AS cv_file_type,
+            c.extracted_text AS cv_extracted_text, c.parsed_data AS cv_parsed_data, c.uploaded_at AS cv_uploaded_at
+     FROM applications a
+     LEFT JOIN users u ON u.id = a.user_id
+     LEFT JOIN cvs c ON c.id = a.cv_id
+     WHERE a.job_id = ?`,
+    [job.id]
+  );
 
   const validCvIndices = [];
   const validCvs = [];
-  appWithCvs.forEach((item, idx) => {
-    if (item.cv) {
+  rows.forEach((r, idx) => {
+    if (r.cv_row_id) {
       validCvIndices.push(idx);
-      validCvs.push(item.cv);
+      validCvs.push(
+        formatCv(
+          {
+            id: r.cv_row_id,
+            user_id: r.cv_user_id,
+            file_name: r.cv_file_name,
+            file_type: r.cv_file_type,
+            extracted_text: r.cv_extracted_text,
+            parsed_data: r.cv_parsed_data,
+            uploaded_at: r.cv_uploaded_at,
+          },
+          true
+        )
+      );
     }
   });
 
@@ -519,105 +639,137 @@ app.get('/api/company/jobs/:id/applicants', authMiddleware, async (req, res) => 
     matchByAppIdx.set(appIdx, batchResults.get(cvIdx) || null);
   });
 
-  const applicants = appWithCvs
-    .map((item, idx) => {
+  await persistMatchResults([...matchByAppIdx.values()]);
+
+  const applicants = await Promise.all(
+    rows.map(async (r, idx) => {
       const match = matchByAppIdx.get(idx) || null;
-      if (match) item.app.match_score = match.score;
+      let score = r.match_score;
+      if (match && match.score !== score) {
+        score = match.score;
+        await execute('UPDATE applications SET match_score = ? WHERE id = ?', [score, r.id]);
+      }
       return {
-        ...item.app,
-        cv_file_name: item.cv?.file_name || '-',
+        id: r.id,
+        job_id: r.job_id,
+        user_id: r.user_id,
+        cv_id: r.cv_id,
+        status: r.status,
+        match_score: score,
+        applied_at: toEpochMs(r.applied_at),
+        cv_file_name: r.cv_file_name || '-',
         applicant: {
-          full_name: item.seeker?.full_name || 'Kandidat',
-          email: item.seeker?.email || '-',
-          phone: item.seeker?.phone || '',
+          full_name: r.seeker_full_name || 'Kandidat',
+          email: r.seeker_email || '-',
+          phone: r.seeker_phone || '',
         },
         match,
       };
     })
-    .sort((a, b) => (b.match_score ?? 0) - (a.match_score ?? 0) || a.applied_at - b.applied_at);
+  );
 
+  applicants.sort((a, b) => (b.match_score ?? 0) - (a.match_score ?? 0) || a.applied_at - b.applied_at);
   res.json({ job, applicants });
-});
+}));
 
-app.patch('/api/applications/:id/status', authMiddleware, (req, res) => {
-  loadDB();
+app.patch('/api/applications/:id/status', authMiddleware, asyncHandler(async (req, res) => {
   if (req.user.role !== 'company') return res.status(403).json({ message: 'Akses ditolak' });
   const { status } = req.body;
-  const appIdx = DB.applications.findIndex((a) => a.id === req.params.id);
-  if (appIdx === -1) return res.status(404).json({ message: 'Lamaran tidak ditemukan' });
-  DB.applications[appIdx].status = status;
-  saveDB();
+  const allowed = ['Dikirim', 'Ditinjau', 'Diterima', 'Ditolak'];
+  if (!allowed.includes(status)) return res.status(400).json({ message: 'Status tidak valid' });
+
+  const comp = await getCompanyByUserId(req.user.id);
+  const owned = comp
+    ? await queryOne(
+        'SELECT a.id FROM applications a INNER JOIN jobs j ON j.id = a.job_id WHERE a.id = ? AND j.company_id = ?',
+        [req.params.id, comp.id]
+      )
+    : null;
+  if (!owned) return res.status(404).json({ message: 'Lamaran tidak ditemukan' });
+
+  await execute('UPDATE applications SET status = ? WHERE id = ?', [status, req.params.id]);
   res.json({ message: 'Status diupdate' });
-});
+}));
 
 // ---- Poster Scan (Gemini Vision AI) ----
-app.post('/api/poster/scan', authMiddleware, upload.single('file'), async (req, res) => {
-  loadDB();
+app.post('/api/poster/scan', authMiddleware, upload.single('file'), asyncHandler(async (req, res) => {
   if (req.user.role !== 'seeker') return res.status(403).json({ message: 'Akses ditolak' });
   if (!req.file) return res.status(400).json({ message: 'Gambar poster wajib diunggah' });
 
   try {
     const { fields, confidence } = await scanPosterImage(req.file.path, req.file.mimetype);
-    const scan = {
-      id: uuidv4(),
-      user_id: req.user.id,
-      file_path: req.file.path,
-      fields,
-      confidence,
-      status: 'pending',
-      created_at: Date.now(),
-    };
-    DB.poster_scans.push(scan);
-    saveDB();
-    res.json({ scan_id: scan.id, fields: scan.fields, confidence: scan.confidence });
+    const scanId = uuidv4();
+    await execute(
+      `INSERT INTO poster_scans (id, user_id, file_path, extracted_data, status)
+       VALUES (?, ?, ?, ?, 'pending')`,
+      [scanId, req.user.id, req.file.path, JSON.stringify({ fields, confidence })]
+    );
+    res.json({ scan_id: scanId, fields, confidence });
   } catch (err) {
+    fs.unlink(req.file.path, () => {});
     res.status(500).json({ message: `Gagal memindai poster dengan AI: ${err.message}` });
   }
-});
+}));
 
-app.post('/api/poster/scans/:id/confirm', authMiddleware, (req, res) => {
-  loadDB();
+app.post('/api/poster/scans/:id/confirm', authMiddleware, asyncHandler(async (req, res) => {
   if (req.user.role !== 'seeker') return res.status(403).json({ message: 'Akses ditolak' });
-  const scan = DB.poster_scans.find((s) => s.id === req.params.id && s.user_id === req.user.id);
+  const scan = await queryOne('SELECT * FROM poster_scans WHERE id = ? AND user_id = ?', [
+    req.params.id,
+    req.user.id,
+  ]);
   if (!scan) return res.status(404).json({ message: 'Scan tidak ditemukan' });
+
   const fields = req.body;
-  const newJob = {
-    id: uuidv4(),
-    company_id: null,
-    company_name: fields.company_name || 'External',
-    source: 'poster',
-    title: fields.title,
-    description: fields.description,
-    requirements: fields.requirements,
-    location: fields.location,
-    job_type: fields.job_type,
-    category: fields.category,
-    contact_info: fields.contact_info,
-    external_url: null,
-    status: 'aktif',
-    created_at: Date.now(),
-  };
-  DB.jobs.push(newJob);
-  scan.status = 'confirmed';
-  scan.job_id = newJob.id;
-  saveDB();
-  res.json({ message: 'Poster confirmed', job_id: newJob.id });
-});
+  const jobId = uuidv4();
+  await withTransaction(async (conn) => {
+    await conn.execute(
+      `INSERT INTO jobs
+        (id, company_id, company_name, source, title, description, requirements, location, job_type, category, contact_info, external_url, status)
+       VALUES (?, NULL, ?, 'poster', ?, ?, ?, ?, ?, ?, ?, NULL, 'aktif')`,
+      [
+        jobId,
+        fields.company_name || 'External',
+        fields.title || 'Lowongan Poster',
+        fields.description || '',
+        fields.requirements || '',
+        fields.location || '',
+        fields.job_type || 'Penuh waktu',
+        fields.category || 'Lainnya',
+        fields.contact_info || '',
+      ]
+    );
+    await conn.execute(
+      "UPDATE poster_scans SET status = 'confirmed', job_id = ? WHERE id = ? AND user_id = ?",
+      [jobId, scan.id, req.user.id]
+    );
+  });
 
-app.get('/api/poster/scans', authMiddleware, async (req, res) => {
-  loadDB();
+  res.json({ message: 'Poster confirmed', job_id: jobId });
+}));
+
+app.get('/api/poster/scans', authMiddleware, asyncHandler(async (req, res) => {
   if (req.user.role !== 'seeker') return res.status(403).json({ message: 'Akses ditolak' });
-  const cv = latestCv(req.user.id);
-  const confirmedScans = DB.poster_scans
-    .filter((s) => s.user_id === req.user.id && s.status === 'confirmed')
-    .sort((a, b) => b.created_at - a.created_at);
+  const cv = await getLatestCv(req.user.id);
+  const confirmedScans = await query(
+    "SELECT id, status, job_id, scanned_at FROM poster_scans WHERE user_id = ? AND status = 'confirmed' ORDER BY scanned_at DESC",
+    [req.user.id]
+  );
 
-  const scanJobs = confirmedScans.map((s) => DB.jobs.find((j) => j.id === s.job_id)).filter(Boolean);
+  const jobIds = confirmedScans.map((s) => s.job_id).filter(Boolean);
+  const jobMap = new Map();
+  if (jobIds.length) {
+    const placeholders = jobIds.map(() => '?').join(',');
+    const jobRows = await query(`SELECT * FROM jobs WHERE id IN (${placeholders})`, jobIds);
+    jobRows.forEach((r) => jobMap.set(r.id, formatJob(r)));
+  }
+
+  const scanJobs = confirmedScans.map((s) => jobMap.get(s.job_id)).filter(Boolean);
   const matchMap = cv && scanJobs.length ? await matchBatch([cv], scanJobs, 'jobs') : new Map();
+  if (matchMap.size) await persistMatchResults([...matchMap.values()]);
 
   let jobIdx = 0;
   const list = confirmedScans.map((s) => {
-    const job = DB.jobs.find((j) => j.id === s.job_id) || null;
+    const job = jobMap.get(s.job_id) || null;
     let match = null;
     if (job) {
       match = cv ? matchMap.get(jobIdx) || null : null;
@@ -626,7 +778,7 @@ app.get('/api/poster/scans', authMiddleware, async (req, res) => {
     return {
       id: s.id,
       status: s.status,
-      scanned_at: s.created_at,
+      scanned_at: toEpochMs(s.scanned_at),
       job,
       match,
       match_score: match ? match.score : null,
@@ -634,24 +786,43 @@ app.get('/api/poster/scans', authMiddleware, async (req, res) => {
   });
 
   res.json(list);
-});
+}));
 
-app.delete('/api/poster/scans/:id', authMiddleware, (req, res) => {
-  loadDB();
-  const idx = DB.poster_scans.findIndex((s) => s.id === req.params.id && s.user_id === req.user.id);
-  if (idx === -1) return res.status(404).json({ message: 'Scan tidak ditemukan' });
-  const scan = DB.poster_scans[idx];
-  if (scan.job_id) {
-    DB.jobs = DB.jobs.filter((j) => j.id !== scan.job_id);
-  }
-  DB.poster_scans.splice(idx, 1);
-  saveDB();
+app.delete('/api/poster/scans/:id', authMiddleware, asyncHandler(async (req, res) => {
+  const scan = await queryOne('SELECT * FROM poster_scans WHERE id = ? AND user_id = ?', [
+    req.params.id,
+    req.user.id,
+  ]);
+  if (!scan) return res.status(404).json({ message: 'Scan tidak ditemukan' });
+
+  await withTransaction(async (conn) => {
+    await conn.execute('DELETE FROM poster_scans WHERE id = ? AND user_id = ?', [scan.id, req.user.id]);
+    if (scan.job_id) {
+      await conn.execute("DELETE FROM jobs WHERE id = ? AND source = 'poster'", [scan.job_id]);
+    }
+  });
+  if (scan.file_path) fs.unlink(scan.file_path, () => {});
   res.json({ message: 'Scan dihapus' });
+}));
+
+// ---- Global Error Handler ----
+app.use((err, req, res, next) => {
+  console.error('Server error:', err);
+  res.status(err.status || 500).json({ message: err.message || 'Terjadi kesalahan pada server' });
 });
 
-app.listen(PORT, () => {
-  console.log(`Backend running on http://localhost:${PORT}`);
-  console.log(
-    `Gemini AI: ${isAiEnabled() ? 'AKTIF' : 'NONAKTIF (fallback)'} | model=${MODEL_NAME} | fallback=${FALLBACK_MODEL}, ${FAST_FLASH_MODEL}`
-  );
-});
+async function startServer() {
+  try {
+    await seedIfEmpty();
+  } catch (err) {
+    console.error('Peringatan inisialisasi MySQL:', err.message);
+  }
+  app.listen(PORT, () => {
+    console.log(`Backend running on http://localhost:${PORT}`);
+    console.log(
+      `Gemini AI: ${isAiEnabled() ? 'AKTIF' : 'NONAKTIF (fallback)'} | model=${MODEL_NAME} | fallback=${FALLBACK_MODEL}, ${FAST_FLASH_MODEL}`
+    );
+  });
+}
+
+startServer();
