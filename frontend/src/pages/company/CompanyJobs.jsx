@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client.js";
+import { useAuth } from "../../context/AuthContext.jsx";
 import { Alert, Card, ConfirmDialog, Empty, PageTitle, Spinner, Tags, btnGhost, btnPrimary } from "../../components/ui.jsx";
 import { splitReq } from "../../utils.js";
 
 export default function CompanyJobs() {
+  const { user } = useAuth();
   const [jobs, setJobs] = useState(null);
+  const [health, setHealth] = useState(null);
   const [msg, setMsg] = useState({ type: "", text: "" });
   const [toDelete, setToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -16,7 +19,10 @@ export default function CompanyJobs() {
       .catch((e) => setMsg({ type: "error", text: e.message }));
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    api.health().then(setHealth).catch(() => {});
+  }, [load]);
 
   const remove = async () => {
     setDeleting(true);
@@ -94,8 +100,10 @@ export default function CompanyJobs() {
           </div>
           <div>
             <p className="text-xs font-semibold text-[#616161]">Matching AI CV</p>
-            <p className="text-2xl font-bold text-[#212121]">Otomatis</p>
-            <p className="text-[10px] text-emerald-600 font-medium">Peringkat skor kecocokan</p>
+            <p className="text-2xl font-bold text-[#212121]">{health?.ai_enabled ? "Gemini AI" : "Mode Dasar"}</p>
+            <p className="text-[10px] text-emerald-600 font-medium">
+              {health?.ai_enabled ? "Analisis cerdas aktif" : "Pencocokan kata kunci aktif"}
+            </p>
           </div>
         </Card>
 
@@ -107,7 +115,9 @@ export default function CompanyJobs() {
           </div>
           <div>
             <p className="text-xs font-semibold text-[#616161]">Status Perusahaan</p>
-            <p className="text-base font-bold text-[#212121] truncate max-w-[140px]">Terverifikasi</p>
+            <p className="text-base font-bold text-[#212121] truncate max-w-[140px]">
+              {user?.company?.is_verified ? "Terverifikasi" : "Terdaftar"}
+            </p>
             <p className="text-[10px] text-[#1976d2] font-semibold">Portal HR Aktif</p>
           </div>
         </Card>

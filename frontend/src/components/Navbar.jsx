@@ -1,9 +1,9 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
-import { USE_MOCK } from "../api/client.js";
+import { USE_MOCK, api } from "../api/client.js";
 import { btnGhost, btnPrimary } from "./ui.jsx";
-import { displayName } from "../utils.js";
+import { displayName, fmtDate } from "../utils.js";
 
 const link = ({ isActive }) =>
   `rounded-lg px-3.5 py-2 text-sm font-medium transition ${
@@ -16,23 +16,69 @@ export default function Navbar() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifs, setNotifs] = useState({ items: [], unread_count: 0 });
   const dropdownRef = useRef(null);
 
   const profilePath = user?.role === "company" ? "/company/profile" : "/profile";
 
-  // Close dropdown when clicking outside
+  const loadNotifications = useCallback(() => {
+    if (!user) return;
+    api.listNotifications()
+      .then((res) => setNotifs(res || { items: [], unread_count: 0 }))
+      .catch(() => {});
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) {
+      setNotifs({ items: [], unread_count: 0 });
+      return;
+    }
+    loadNotifications();
+  }, [user, loadNotifications]);
+
+  // Close dropdowns when clicking outside
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
         setMenuOpen(false);
+        setNotifOpen(false);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  const toggleNotif = () => {
+    const next = !notifOpen;
+    setNotifOpen(next);
+    setMenuOpen(false);
+    if (next) loadNotifications();
+  };
+
+  const openNotifItem = async (item) => {
+    if (!item.is_read) {
+      await api.markNotificationsRead(item.id).catch(() => {});
+      setNotifs((prev) => ({
+        items: prev.items.map((n) => (n.id === item.id ? { ...n, is_read: true } : n)),
+        unread_count: Math.max(0, prev.unread_count - 1),
+      }));
+    }
+    setNotifOpen(false);
+    if (item.link) navigate(item.link);
+  };
+
+  const markAllRead = async () => {
+    await api.markNotificationsRead().catch(() => {});
+    setNotifs((prev) => ({
+      items: prev.items.map((n) => ({ ...n, is_read: true })),
+      unread_count: 0,
+    }));
+  };
+
   const onLogout = () => {
     setMenuOpen(false);
+    setNotifOpen(false);
     logout();
     navigate("/login");
   };
@@ -51,7 +97,7 @@ export default function Navbar() {
           <span className="text-lg font-bold tracking-tight text-[#1976d2]">SI Lowongan Kerja</span>
         </Link>
 
-        {/* Center Navigation Links (Menu Profil SUDAH DIHAPUS dari sini) */}
+        {/* Center Navigation Links */}
         <nav className="hidden md:flex items-center gap-1">
           <NavLink end to="/" className={link}>Beranda</NavLink>
           {user?.role !== "company" && <NavLink to="/jobs" className={link}>Cari Lowongan</NavLink>}
@@ -63,9 +109,7 @@ export default function Navbar() {
             </>
           )}
           {user?.role === "company" && (
-            <>
-              <NavLink to="/company/jobs" className={link}>Lowongan Saya</NavLink>
-            </>
+            <NavLink to="/company/jobs" className={link}>Lowongan Saya</NavLink>
           )}
         </nav>
 
@@ -79,18 +123,65 @@ export default function Navbar() {
 
           {user ? (
             <div className="relative flex items-center gap-2" ref={dropdownRef}>
-              {/* Notification icon */}
+              {/* Notification Bell */}
               <button
                 type="button"
                 aria-label="Notifikasi"
-                className="hidden sm:flex h-9 w-9 items-center justify-center rounded-full text-[#616161] hover:bg-slate-100 hover:text-[#212121] transition"
+                onClick={toggleNotif}
+                className="relative flex h-9 w-9 items-center justify-center rounded-full text-[#616161] hover:bg-slate-100 hover:text-[#212121] transition"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
                 </svg>
+                {notifs.unread_count > 0 && (
+                  <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                    {notifs.unread_count > 9 ? "9+" : notifs.unread_count}
+                  </span>
+                )}
               </button>
 
-              {/* FOTO PROFIL (AVATAR) - KLIK UNTUK MENUJU PAGE PROFIL */}
+              {/* Notification Dropdown */}
+              {notifOpen && (
+                <div className="absolute right-0 top-12 z-50 w-80 max-w-[90vw] rounded-2xl border border-[#dfe5ec] bg-white p-3 shadow-lg">
+                  <div className="flex items-center justify-between border-b border-[#dfe5ec] pb-2 mb-2">
+                    <span className="text-xs font-bold text-[#212121]">Notifikasi</span>
+                    {notifs.unread_count > 0 && (
+                      <button
+                        type="button"
+                        onClick={markAllRead}
+                        className="text-[11px] font-semibold text-[#1976d2] hover:underline"
+                      >
+                        Tandai semua dibaca
+                      </button>
+                    )}
+                  </div>
+                  {notifs.items.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-[#616161]">Belum ada notifikasi.</p>
+                  ) : (
+                    <div className="max-h-72 overflow-y-auto space-y-1.5">
+                      {notifs.items.map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => openNotifItem(n)}
+                          className={`w-full text-left rounded-xl p-2.5 transition ${
+                            n.is_read ? "bg-white hover:bg-[#F5F5F5]" : "bg-[#eaf3fc]/70 hover:bg-[#eaf3fc]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-bold text-[#212121]">{n.title}</p>
+                            {!n.is_read && <span className="h-2 w-2 shrink-0 rounded-full bg-[#1976d2]" />}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-[#616161] leading-snug">{n.message}</p>
+                          <p className="mt-1 text-[10px] text-slate-400">{fmtDate(n.created_at)}</p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* User Profile Avatar */}
               <Link
                 to={profilePath}
                 title="Buka Halaman Profil"
@@ -109,10 +200,10 @@ export default function Navbar() {
                 </div>
               </Link>
 
-              {/* Dropdown Chevron toggle for quick actions */}
+              {/* Dropdown Chevron toggle */}
               <button
                 type="button"
-                onClick={() => setMenuOpen(!menuOpen)}
+                onClick={() => { setMenuOpen(!menuOpen); setNotifOpen(false); }}
                 aria-label="Menu akun"
                 className="p-1 rounded-md text-[#616161] hover:text-[#212121] hover:bg-slate-100 transition"
               >
@@ -123,7 +214,7 @@ export default function Navbar() {
 
               {/* Account Dropdown Menu */}
               {menuOpen && (
-                <div className="absolute right-0 top-12 z-50 w-56 rounded-2xl border border-[#dfe5ec] bg-white p-2 shadow-lg animate-in fade-in slide-in-from-top-1">
+                <div className="absolute right-0 top-12 z-50 w-56 rounded-2xl border border-[#dfe5ec] bg-white p-2 shadow-lg">
                   <div className="border-b border-[#dfe5ec] px-3 py-2.5 mb-1">
                     <p className="text-xs font-bold text-[#212121] truncate">{displayName(user)}</p>
                     <p className="text-[11px] text-[#616161] truncate">{user.email}</p>
@@ -144,16 +235,26 @@ export default function Navbar() {
                   </Link>
 
                   {user.role === "seeker" && (
-                    <Link
-                      to="/cv"
-                      onClick={() => setMenuOpen(false)}
-                      className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#212121] hover:bg-[#eaf3fc] hover:text-[#1976d2] transition"
-                    >
-                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                      </svg>
-                      Kelola Berkas CV
-                    </Link>
+                    <>
+                      <Link
+                        to="/cv"
+                        onClick={() => setMenuOpen(false)}
+                        className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#212121] hover:bg-[#eaf3fc] hover:text-[#1976d2] transition"
+                      >
+                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                        </svg>
+                        Kelola Berkas CV
+                      </Link>
+                      <Link
+                        to="/profile?tab=saved"
+                        onClick={() => setMenuOpen(false)}
+                        className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#212121] hover:bg-[#eaf3fc] hover:text-[#1976d2] transition"
+                      >
+                        <span className="w-4 text-center">★</span>
+                        Lowongan Tersimpan
+                      </Link>
+                    </>
                   )}
 
                   <div className="border-t border-[#dfe5ec] my-1 pt-1">
@@ -180,7 +281,7 @@ export default function Navbar() {
         </div>
       </div>
 
-      {/* Mobile Nav Links Strip (hanya tampil di layar kecil < md) */}
+      {/* Mobile Nav Links Strip */}
       <div className="flex md:hidden overflow-x-auto border-t border-[#dfe5ec] px-4 py-2 gap-1 bg-[#f5f5f5]/60 text-xs">
         <NavLink end to="/" className={link}>Beranda</NavLink>
         {user?.role !== "company" && <NavLink to="/jobs" className={link}>Cari Lowongan</NavLink>}

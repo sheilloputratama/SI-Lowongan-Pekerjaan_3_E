@@ -99,27 +99,39 @@ export const mockApi = {
   },
   async me() { const d = load(); const u = optionalUser(d); return u ? publicUser(d, u) : null; },
   logout() { localStorage.removeItem(TOKEN); },
+  async health() { return { status: "ok", db_connected: true, ai_enabled: false }; },
+  async changePassword({ current_password, new_password }) {
+    await delay(); const d = load(); const u = currentUser(d);
+    if (u.password !== current_password) throw new Error("Password saat ini tidak sesuai");
+    u.password = new_password; save(d);
+    return { message: "Password berhasil diperbarui" };
+  },
   async getProfile() {
     await delay(100); const d = load(); const u = currentUser(d);
-    const base = { full_name: u.full_name, phone: u.phone, email: u.email };
+    const base = { full_name: u.full_name, phone: u.phone, email: u.email, address: u.address || "", education: u.education || "", skills: u.skills || "", summary: u.summary || "" };
     const c = companyOf(d, u);
-    return c ? { ...base, company_name: c.name, industry: c.industry, address: c.address, description: c.description } : base;
+    return c ? { ...base, company_name: c.name, industry: c.industry, address: c.address, description: c.description, website: c.website || "", is_verified: Boolean(c.is_verified ?? true) } : base;
   },
   async updateProfile(p) {
     await delay(); const d = load(); const u = currentUser(d);
     u.full_name = p.full_name; u.phone = p.phone || "";
     const c = companyOf(d, u);
-    if (c) Object.assign(c, { name: p.company_name, industry: p.industry || "", address: p.address || "", description: p.description || "" });
+    if (c) {
+      Object.assign(c, { name: p.company_name, industry: p.industry || "", address: p.address || "", description: p.description || "", website: p.website || "" });
+    } else {
+      Object.assign(u, { address: p.address || "", education: p.education || "", skills: Array.isArray(p.skills) ? p.skills.join(", ") : (p.skills || ""), summary: p.summary || "" });
+    }
     save(d); return publicUser(d, u);
   },
 
   // ---- CV (tabel cvs) ----
-  async listCvs() { await delay(100); const d = load(); const u = currentUser(d, "seeker"); return sortBy(d.cvs.filter((c) => c.user_id === u.id), (c) => c.uploaded_at).map(({ extracted_text, ...c }) => c); },
+  async listCvs() { await delay(100); const d = load(); const u = currentUser(d, "seeker"); return sortBy(d.cvs.filter((c) => c.user_id === u.id), (c) => c.uploaded_at).map(({ extracted_text, ...c }) => ({ ...c, has_file: false })); },
   async uploadCv(file) {
     await delay(600); const d = load(); const u = currentUser(d, "seeker");
     d.cvs.push({ id: uid(), user_id: u.id, file_name: file.name, file_type: file.name.toLowerCase().endsWith(".pdf") ? "pdf" : "docx", extracted_text: SAMPLE_CV_TEXT, uploaded_at: Date.now() });
     save(d);
   },
+  async downloadCv() { throw new Error("Unduh file fisik CV hanya tersedia di mode backend aktif"); },
   async deleteCv(id) {
     await delay(); const d = load(); const u = currentUser(d, "seeker");
     if (d.applications.some((a) => a.cv_id === id)) throw new Error("CV ini dipakai pada lamaran dan tidak bisa dihapus");
@@ -127,24 +139,61 @@ export const mockApi = {
   },
 
   // ---- SI Lowongan Kerja (pencari kerja) ----
-  async searchJobs({ q = "", location = "", job_type = "", category = "", sort_by = "terbaru" } = {}) {
+  async searchJobs({ q = "", location = "", job_type = "", category = "", sort_by = "terbaru", page, limit } = {}) {
     await delay(); const d = load(); const u = optionalUser(d);
     const cv = u?.role === "seeker" ? latestCv(d, u.id) : null;
+    const saved = new Set((d.saved_jobs || []).filter((s) => s.user_id === u?.id).map((s) => s.job_id));
     const s = norm(q);
     const rows = d.jobs.filter((j) => j.status === "aktif" && j.source !== "poster")
       .filter((j) => !s || [j.title, j.company_name, j.requirements].some((t) => norm(t).includes(s)))
       .filter((j) => !location || norm(j.location).includes(norm(location)))
       .filter((j) => !job_type || j.job_type === job_type)
       .filter((j) => !category || j.category === category)
-      .map((j) => jobView(j, matchResult(cv, j)));
-    return sort_by === "skor" && cv ? sortBy(rows, (j) => j.match_score) : sortBy(rows, (j) => j.created_at);
+      .map((j) => ({ ...jobView(j, matchResult(cv, j)), bookmarked: saved.has(j.id) }));
+    const sorted = sort_by === "skor" && cv ? sortBy(rows, (j) => j.match_score) : sortBy(rows, (j) => j.created_at);
+    if (page !== undefined) {
+      const pNum = Math.max(1, Number(page) || 1);
+      const lNum = Math.max(1, Number(limit) || 6);
+      const total = sorted.length;
+      const total_pages = Math.max(1, Math.ceil(total / lNum));
+      return { items: sorted.slice((pNum - 1) * lNum, pNum * lNum), total, page: Math.min(pNum, total_pages), limit: lNum, total_pages };
+    }
+    return sorted;
   },
   async getJob(id) {
     await delay(150); const d = load();
     const j = d.jobs.find((x) => x.id === id); if (!j) throw new Error("SI Lowongan Kerja tidak ditemukan");
     const u = optionalUser(d); const seeker = u?.role === "seeker" ? u : null;
     const match = seeker ? matchResult(latestCv(d, seeker.id), j) : null;
-    return { ...j, match, applied: !!seeker && d.applications.some((a) => a.job_id === id && a.user_id === seeker.id) };
+    const bookmarked = !!seeker && (d.saved_jobs || []).some((s) => s.job_id === id && s.user_id === seeker.id);
+    return { ...j, match, applied: !!seeker && d.applications.some((a) => a.job_id === id && a.user_id === seeker.id), bookmarked };
+  },
+  async listBookmarks() {
+    await delay(100); const d = load(); const u = currentUser(d, "seeker");
+    const cv = latestCv(d, u.id);
+    const ids = (d.saved_jobs || []).filter((s) => s.user_id === u.id).map((s) => s.job_id);
+    return d.jobs.filter((j) => ids.includes(j.id)).map((j) => ({ ...jobView(j, matchResult(cv, j)), bookmarked: true }));
+  },
+  async addBookmark(jobId) {
+    await delay(80); const d = load(); const u = currentUser(d, "seeker");
+    d.saved_jobs = d.saved_jobs || [];
+    if (!d.saved_jobs.some((s) => s.user_id === u.id && s.job_id === jobId)) d.saved_jobs.push({ id: uid(), user_id: u.id, job_id: jobId });
+    save(d); return { bookmarked: true };
+  },
+  async removeBookmark(jobId) {
+    await delay(80); const d = load(); const u = currentUser(d, "seeker");
+    d.saved_jobs = (d.saved_jobs || []).filter((s) => !(s.user_id === u.id && s.job_id === jobId));
+    save(d); return { bookmarked: false };
+  },
+  async listNotifications() {
+    await delay(80); const d = load(); const u = currentUser(d);
+    const items = sortBy((d.notifications || []).filter((n) => n.user_id === u.id), (n) => n.created_at);
+    return { items, unread_count: items.filter((n) => !n.is_read).length };
+  },
+  async markNotificationsRead(id) {
+    await delay(50); const d = load(); const u = currentUser(d);
+    (d.notifications || []).forEach((n) => { if (n.user_id === u.id && (!id || n.id === id)) n.is_read = true; });
+    save(d); return { message: "Notifikasi ditandai sudah dibaca" };
   },
 
   // ---- SI Lowongan Kerja (perusahaan, CRUD) ----

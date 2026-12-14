@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api/client.js";
 import { useAuth } from "../context/AuthContext.jsx";
-import { Alert, Card, Empty, ScoreBar, Spinner, Tags, btnPrimary, inputCls } from "../components/ui.jsx";
+import { Alert, Card, Empty, ScoreBar, Spinner, Tags, btnGhost, btnPrimary, inputCls } from "../components/ui.jsx";
 import { CATEGORIES, JOB_TYPES, splitReq } from "../utils.js";
+
+const PAGE_LIMIT = 6;
 
 export default function JobSearch() {
   const { user } = useAuth();
@@ -15,55 +17,131 @@ export default function JobSearch() {
     job_type: searchParams.get("job_type") || "",
     category: searchParams.get("category") || "",
     sort_by: searchParams.get("sort_by") || "terbaru",
+    page: Math.max(1, Number(searchParams.get("page")) || 1),
   });
+  const [draftQ, setDraftQ] = useState(filters.q);
+  const [draftLocation, setDraftLocation] = useState(filters.location);
+  const [onlySaved, setOnlySaved] = useState(false);
 
-  const [jobs, setJobs] = useState(null);
+  const [result, setResult] = useState(null); // { items, total, page, total_pages }
   const [error, setError] = useState("");
+  const [togglingId, setTogglingId] = useState("");
 
   useEffect(() => {
-    setFilters({
+    const next = {
       q: searchParams.get("q") || "",
       location: searchParams.get("location") || "",
       job_type: searchParams.get("job_type") || "",
       category: searchParams.get("category") || "",
       sort_by: searchParams.get("sort_by") || "terbaru",
-    });
+      page: Math.max(1, Number(searchParams.get("page")) || 1),
+    };
+    setFilters(next);
+    setDraftQ(next.q);
+    setDraftLocation(next.location);
   }, [searchParams]);
 
-  useEffect(() => {
-    let cancelled = false;
-    setJobs(null);
-    setError("");
-
-    api.searchJobs(filters)
-      .then((r) => !cancelled && setJobs(r))
-      .catch((e) => !cancelled && setError(e.message));
-
-    return () => { cancelled = true; };
-  }, [filters]);
-
-  const updateFilter = (k, v) => {
-    const next = { ...filters, [k]: v };
-    setFilters(next);
+  const syncParams = (next) => {
     const p = new URLSearchParams();
     Object.entries(next).forEach(([key, val]) => {
-      if (val) p.set(key, val);
+      if (key === "page" && Number(val) <= 1) return;
+      if (key === "sort_by" && val === "terbaru") return;
+      if (val) p.set(key, String(val));
     });
     setSearchParams(p);
   };
 
+  // Debounce 350ms untuk input teks q dan location agar tidak spam request & kuota AI
+  useEffect(() => {
+    if (draftQ === filters.q && draftLocation === filters.location) return;
+    const timer = setTimeout(() => {
+      const next = { ...filters, q: draftQ, location: draftLocation, page: 1 };
+      setFilters(next);
+      syncParams(next);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [draftQ, draftLocation]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setResult(null);
+    setError("");
+
+    const fetchPromise = onlySaved && user?.role === "seeker"
+      ? api.listBookmarks().then((items) => ({
+          items,
+          total: items.length,
+          page: 1,
+          total_pages: 1,
+        }))
+      : api.searchJobs({ ...filters, limit: PAGE_LIMIT }).then((r) => {
+          if (Array.isArray(r)) {
+            return { items: r, total: r.length, page: 1, total_pages: 1 };
+          }
+          return r;
+        });
+
+    fetchPromise
+      .then((r) => !cancelled && setResult(r))
+      .catch((e) => !cancelled && setError(e.message));
+
+    return () => { cancelled = true; };
+  }, [filters, onlySaved, user?.role]);
+
+  const updateFilter = (k, v) => {
+    const next = { ...filters, [k]: v, page: k === "page" ? v : 1 };
+    setFilters(next);
+    syncParams(next);
+  };
+
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    const next = { ...filters, q: draftQ, location: draftLocation, page: 1 };
+    setFilters(next);
+    syncParams(next);
+  };
+
   const resetFilters = () => {
-    const empty = { q: "", location: "", job_type: "", category: "", sort_by: "terbaru" };
+    const empty = { q: "", location: "", job_type: "", category: "", sort_by: "terbaru", page: 1 };
+    setDraftQ("");
+    setDraftLocation("");
+    setOnlySaved(false);
     setFilters(empty);
     setSearchParams(new URLSearchParams());
   };
 
-  const isFiltered = Boolean(filters.q || filters.location || filters.job_type || filters.category || filters.sort_by !== "terbaru");
+  const toggleBookmark = async (e, job) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (user?.role !== "seeker") return;
+    setTogglingId(job.id);
+    try {
+      if (job.bookmarked) {
+        await api.removeBookmark(job.id);
+      } else {
+        await api.addBookmark(job.id);
+      }
+      setResult((prev) => {
+        if (!prev) return prev;
+        const nextItems = onlySaved && job.bookmarked
+          ? prev.items.filter((x) => x.id !== job.id)
+          : prev.items.map((x) => (x.id === job.id ? { ...x, bookmarked: !job.bookmarked } : x));
+        return { ...prev, items: nextItems, total: onlySaved && job.bookmarked ? nextItems.length : prev.total };
+      });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setTogglingId("");
+    }
+  };
+
+  const jobs = result?.items || null;
+  const isFiltered = Boolean(filters.q || filters.location || filters.job_type || filters.category || filters.sort_by !== "terbaru" || onlySaved);
   const hasScore = user?.role === "seeker" && jobs?.some((j) => j.match_score != null);
 
   return (
     <div className="space-y-6">
-      {/* BREADCRUMB (Figma 2:87263) */}
+      {/* BREADCRUMB */}
       <nav className="flex items-center gap-2 text-xs text-[#616161]">
         <Link to="/" className="hover:text-[#1976d2] transition flex items-center gap-1">
           <span>🏠</span> Beranda
@@ -73,7 +151,7 @@ export default function JobSearch() {
       </nav>
 
       {/* TOP SEARCH BAR */}
-      <div className="rounded-2xl bg-white border border-[#dfe5ec] p-4 shadow-xs">
+      <form onSubmit={handleSearchSubmit} className="rounded-2xl bg-white border border-[#dfe5ec] p-4 shadow-xs">
         <div className="grid gap-3 sm:grid-cols-12">
           <div className="sm:col-span-6 relative flex items-center">
             <svg className="absolute left-3.5 h-5 w-5 text-[#616161]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -83,8 +161,8 @@ export default function JobSearch() {
               type="text"
               className="w-full rounded-xl bg-[#F5F5F5] pl-11 pr-4 py-2.5 text-sm text-[#212121] outline-none border border-transparent focus:border-[#1976d2] focus:bg-white"
               placeholder="Cari posisi, keahlian, atau nama perusahaan..."
-              value={filters.q}
-              onChange={(e) => updateFilter("q", e.target.value)}
+              value={draftQ}
+              onChange={(e) => setDraftQ(e.target.value)}
             />
           </div>
 
@@ -97,26 +175,25 @@ export default function JobSearch() {
               type="text"
               className="w-full rounded-xl bg-[#F5F5F5] pl-11 pr-4 py-2.5 text-sm text-[#212121] outline-none border border-transparent focus:border-[#1976d2] focus:bg-white"
               placeholder="Kota atau Remote..."
-              value={filters.location}
-              onChange={(e) => updateFilter("location", e.target.value)}
+              value={draftLocation}
+              onChange={(e) => setDraftLocation(e.target.value)}
             />
           </div>
 
           <div className="sm:col-span-2">
             <button
-              type="button"
-              onClick={() => {}}
+              type="submit"
               className={`${btnPrimary} w-full py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5`}
             >
               Cari
             </button>
           </div>
         </div>
-      </div>
+      </form>
 
-      {/* 2-COLUMN LAYOUT: SIDEBAR FILTER (LEFT) + RESULTS (RIGHT) */}
+      {/* 2-COLUMN LAYOUT */}
       <div className="grid gap-6 lg:grid-cols-12 items-start">
-        {/* SIDEBAR FILTER (3 COLS) */}
+        {/* SIDEBAR FILTER */}
         <aside className="lg:col-span-3 space-y-4">
           <Card className="p-5 space-y-5">
             <div className="flex items-center justify-between border-b border-[#dfe5ec] pb-3">
@@ -124,11 +201,23 @@ export default function JobSearch() {
                 <span>⚡</span> Filter Lowongan
               </h3>
               {isFiltered && (
-                <button onClick={resetFilters} className="text-xs text-[#1976d2] font-semibold hover:underline">
+                <button type="button" onClick={resetFilters} className="text-xs text-[#1976d2] font-semibold hover:underline">
                   Reset
                 </button>
               )}
             </div>
+
+            {user?.role === "seeker" && (
+              <label className="flex items-center justify-between gap-2 rounded-xl bg-[#F5F5F5] px-3 py-2.5 text-xs font-semibold text-[#212121] cursor-pointer">
+                <span>★ Hanya Lowongan Tersimpan</span>
+                <input
+                  type="checkbox"
+                  checked={onlySaved}
+                  onChange={(e) => setOnlySaved(e.target.checked)}
+                  className="rounded text-[#1976d2]"
+                />
+              </label>
+            )}
 
             {/* Urutan */}
             <div>
@@ -136,6 +225,7 @@ export default function JobSearch() {
               <select
                 className={`${inputCls} text-xs py-2`}
                 value={filters.sort_by}
+                disabled={onlySaved}
                 onChange={(e) => updateFilter("sort_by", e.target.value)}
               >
                 <option value="terbaru">Terbaru Dipasang</option>
@@ -155,6 +245,7 @@ export default function JobSearch() {
                     type="radio"
                     name="job_type"
                     checked={!filters.job_type}
+                    disabled={onlySaved}
                     onChange={() => updateFilter("job_type", "")}
                     className="text-[#1976d2]"
                   />
@@ -166,6 +257,7 @@ export default function JobSearch() {
                       type="radio"
                       name="job_type"
                       checked={filters.job_type === t}
+                      disabled={onlySaved}
                       onChange={() => updateFilter("job_type", t)}
                       className="text-[#1976d2]"
                     />
@@ -181,6 +273,7 @@ export default function JobSearch() {
               <select
                 className={`${inputCls} text-xs py-2`}
                 value={filters.category}
+                disabled={onlySaved}
                 onChange={(e) => updateFilter("category", e.target.value)}
               >
                 <option value="">Semua Kategori</option>
@@ -190,7 +283,7 @@ export default function JobSearch() {
           </Card>
         </aside>
 
-        {/* RESULTS COLUMN (9 COLS) */}
+        {/* RESULTS COLUMN */}
         <section className="lg:col-span-9 space-y-4">
           <Alert>{error}</Alert>
 
@@ -199,10 +292,16 @@ export default function JobSearch() {
           ) : jobs && jobs.length === 0 ? (
             <Empty>
               <div className="space-y-2 py-4">
-                <p className="font-bold text-base text-[#212121]">Tidak ada lowongan yang sesuai kriteria.</p>
-                <p className="text-xs text-[#616161]">Cobalah mengubah filter kata kunci atau reset filter Anda.</p>
+                <p className="font-bold text-base text-[#212121]">
+                  {onlySaved ? "Belum ada lowongan yang Anda simpan." : "Tidak ada lowongan yang sesuai kriteria."}
+                </p>
+                <p className="text-xs text-[#616161]">
+                  {onlySaved
+                    ? "Klik tombol ☆ Simpan pada kartu lowongan untuk menyimpannya di sini."
+                    : "Cobalah mengubah filter kata kunci atau reset filter Anda."}
+                </p>
                 {isFiltered && (
-                  <button className={`${btnPrimary} mt-3 text-xs`} onClick={resetFilters}>
+                  <button type="button" className={`${btnPrimary} mt-3 text-xs`} onClick={resetFilters}>
                     Tampilkan Semua Lowongan
                   </button>
                 )}
@@ -211,7 +310,9 @@ export default function JobSearch() {
           ) : jobs && (
             <>
               <div className="flex items-center justify-between text-xs text-[#616161] px-1">
-                <span>Ditemukan <strong>{jobs.length}</strong> lowongan kerja aktif</span>
+                <span>
+                  Menampilkan <strong>{jobs.length}</strong> dari <strong>{result.total}</strong> lowongan kerja aktif
+                </span>
                 {isFiltered && <span className="text-[#1976d2] font-semibold">Filter Aktif Diterapkan</span>}
               </div>
 
@@ -228,7 +329,6 @@ export default function JobSearch() {
                     <Card className="p-5 transition hover:border-[#1976d2] hover:shadow-md">
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                         <div className="flex items-start gap-3.5">
-                          {/* Logo Avatar */}
                           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#eaf3fc] font-bold text-[#1976d2] border border-[#1976d2]/20 text-base">
                             {j.company_name ? j.company_name.charAt(0).toUpperCase() : "P"}
                           </div>
@@ -248,9 +348,23 @@ export default function JobSearch() {
                           </div>
                         </div>
 
-                        {/* Match score bar */}
-                        <div className="sm:self-start">
+                        <div className="flex items-center gap-3 sm:self-start">
                           <ScoreBar score={j.match_score} />
+                          {user?.role === "seeker" && (
+                            <button
+                              type="button"
+                              disabled={togglingId === j.id}
+                              onClick={(e) => toggleBookmark(e, j)}
+                              title={j.bookmarked ? "Hapus dari simpanan" : "Simpan lowongan"}
+                              className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                                j.bookmarked
+                                  ? "border-[#1976d2] bg-[#eaf3fc] text-[#1976d2]"
+                                  : "border-[#dfe5ec] bg-white text-[#616161] hover:border-[#1976d2] hover:text-[#1976d2]"
+                              }`}
+                            >
+                              {j.bookmarked ? "★" : "☆"}
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -264,6 +378,44 @@ export default function JobSearch() {
                   </Link>
                 ))}
               </div>
+
+              {/* PAGINATION */}
+              {result.total_pages > 1 && (
+                <div className="flex items-center justify-between pt-3 border-t border-[#dfe5ec]">
+                  <button
+                    type="button"
+                    disabled={result.page <= 1}
+                    onClick={() => updateFilter("page", result.page - 1)}
+                    className={`${btnGhost} text-xs py-1.5 px-3`}
+                  >
+                    ← Sebelumnya
+                  </button>
+                  <div className="flex items-center gap-1">
+                    {Array.from({ length: result.total_pages }, (_, idx) => idx + 1).map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => updateFilter("page", p)}
+                        className={`h-8 w-8 rounded-lg text-xs font-semibold transition ${
+                          p === result.page
+                            ? "bg-[#1976d2] text-white"
+                            : "bg-white border border-[#dfe5ec] text-[#616161] hover:border-[#1976d2]"
+                        }`}
+                      >
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={result.page >= result.total_pages}
+                    onClick={() => updateFilter("page", result.page + 1)}
+                    className={`${btnGhost} text-xs py-1.5 px-3`}
+                  >
+                    Berikutnya →
+                  </button>
+                </div>
+              )}
             </>
           )}
         </section>

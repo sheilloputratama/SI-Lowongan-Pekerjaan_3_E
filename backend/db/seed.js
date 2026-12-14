@@ -14,10 +14,10 @@ async function seedIfEmpty() {
   const hash = bcrypt.hashSync('password123', 10);
 
   const users = [
-    ['u1', 'company', 'hrd@nusantara.test', hash, 'Rina HRD', '0274-000000'],
-    ['u2', 'seeker', 'pelamar@test.test', hash, 'Pelamar Demo', '08123456789'],
-    ['u3', 'seeker', 'rina@test.test', hash, 'Rina Pratiwi', '08111111111'],
-    ['u4', 'seeker', 'budi@test.test', hash, 'Budi Santoso', '08222222222'],
+    ['u1', 'company', 'hrd@nusantara.test', hash, 'Rina HRD', '0274-000000', 'Yogyakarta', '', '', ''],
+    ['u2', 'seeker', 'pelamar@test.test', hash, 'Pelamar Demo', '08123456789', 'Yogyakarta', 'S1 Teknik Informatika', 'React, JavaScript, SQL, HTML, CSS', 'Pengembang web junior yang berfokus pada antarmuka React dan pengelolaan basis data.'],
+    ['u3', 'seeker', 'rina@test.test', hash, 'Rina Pratiwi', '08111111111', 'Sleman', 'S1 Teknologi Informasi', 'React, JavaScript, Tailwind CSS, Git', 'Frontend developer dengan minat pada UI modern.'],
+    ['u4', 'seeker', 'budi@test.test', hash, 'Budi Santoso', '08222222222', 'Bantul', 'D3 Manajemen Informatika', 'PHP, MySQL, Laravel', 'Backend developer berpengalaman di PHP dan MySQL.'],
   ];
 
   const jobs = [
@@ -83,17 +83,26 @@ async function seedIfEmpty() {
     ['a3', 'j1', 'u2', 'cv1', 'Dikirim', 50, ts(1)],
   ];
 
+  const notifications = [
+    ['n1', 'u1', 'Pelamar Baru Masuk', '3 pelamar telah mendaftar pada lowongan Front-end Developer.', '/company/jobs/j1/applicants', 0, ts(1)],
+    ['n2', 'u2', 'Lamaran Terkirim', 'Lamaran Anda untuk Front-end Developer di PT Nusantara Digital Indonesia sedang menunggu peninjauan.', '/applications', 0, ts(1)],
+  ];
+
   await withTransaction(async (conn) => {
     for (const u of users) {
       await conn.execute(
-        'INSERT IGNORE INTO users (id, role, email, password_hash, full_name, phone) VALUES (?, ?, ?, ?, ?, ?)',
+        `INSERT IGNORE INTO users
+          (id, role, email, password_hash, full_name, phone, address, education, skills, summary)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         u
       );
     }
 
     await conn.execute(
-      'INSERT IGNORE INTO companies (id, user_id, name, industry, address, description) VALUES (?, ?, ?, ?, ?, ?)',
-      ['co1', 'u1', 'PT Nusantara Digital Indonesia', 'Teknologi Informasi', 'Yogyakarta', 'Perusahaan pengembang perangkat lunak.']
+      `INSERT IGNORE INTO companies
+        (id, user_id, name, industry, address, description, website, is_verified)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ['co1', 'u1', 'PT Nusantara Digital Indonesia', 'Teknologi Informasi', 'Yogyakarta', 'Perusahaan pengembang perangkat lunak.', 'https://nusantaradigital.example.com', 1]
     );
 
     for (const j of jobs) {
@@ -120,6 +129,15 @@ async function seedIfEmpty() {
           (id, job_id, user_id, cv_id, status, match_score, applied_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         a
+      );
+    }
+
+    for (const n of notifications) {
+      await conn.execute(
+        `INSERT IGNORE INTO notifications
+          (id, user_id, title, message, link, is_read, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        n
       );
     }
   });

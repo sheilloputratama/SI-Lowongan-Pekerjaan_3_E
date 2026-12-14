@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../../api/client.js";
-import { Alert, Card, Empty, MatchDetail, ScoreBar, Spinner, StatusBadge, inputCls } from "../../components/ui.jsx";
+import { Alert, Card, Empty, MatchDetail, ScoreBar, Spinner, StatusBadge, btnGhost, inputCls } from "../../components/ui.jsx";
 import { STATUSES, fmtDate } from "../../utils.js";
 
 export default function Applicants() {
@@ -11,6 +11,7 @@ export default function Applicants() {
   const [filter, setFilter] = useState("");
   const [msg, setMsg] = useState({ type: "", text: "" });
   const [updating, setUpdating] = useState("");
+  const [downloadingId, setDownloadingId] = useState("");
   const [open, setOpen] = useState({});
 
   useEffect(() => {
@@ -26,6 +27,18 @@ export default function Applicants() {
       sortBy === "skor" ? b.match_score - a.match_score || a.applied_at - b.applied_at : b.applied_at - a.applied_at
     );
   }, [data, sortBy, filter]);
+
+  const downloadCv = async (app) => {
+    setDownloadingId(app.id);
+    setMsg({ type: "", text: "" });
+    try {
+      await api.downloadCv(app.cv_id, app.cv_file_name);
+    } catch (e) {
+      setMsg({ type: "error", text: e.message });
+    } finally {
+      setDownloadingId("");
+    }
+  };
 
   const changeStatus = async (app, status) => {
     if (status === app.status) return;
@@ -153,10 +166,22 @@ export default function Applicants() {
                       <span>•</span>
                       <span>📅 Melamar {fmtDate(a.applied_at)}</span>
                     </p>
-                    <p className="text-xs font-medium text-[#1976d2] flex items-center gap-1 pt-1">
+                    <div className="text-xs font-medium text-[#1976d2] flex flex-wrap items-center gap-2 pt-1">
                       <span>📄 Berkas CV:</span>
-                      <strong className="underline">{a.cv_file_name}</strong>
-                    </p>
+                      <strong>{a.cv_file_name}</strong>
+                      {a.cv_downloadable ? (
+                        <button
+                          type="button"
+                          disabled={downloadingId === a.id}
+                          onClick={() => downloadCv(a)}
+                          className="rounded-md bg-[#eaf3fc] px-2.5 py-0.5 text-xs font-semibold text-[#1976d2] hover:bg-[#1976d2] hover:text-white transition disabled:opacity-50"
+                        >
+                          {downloadingId === a.id ? "Mengunduh..." : "Unduh CV"}
+                        </button>
+                      ) : (
+                        <span className="text-[11px] font-normal text-[#616161]">(Data demo tanpa berkas fisik)</span>
+                      )}
+                    </div>
                   </div>
                 </div>
 

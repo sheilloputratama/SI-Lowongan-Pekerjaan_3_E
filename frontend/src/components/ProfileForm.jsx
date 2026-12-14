@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api/client.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { Alert, Card, Field, PageTitle, Spinner, btnPrimary, inputCls } from "./ui.jsx";
+import ChangePasswordCard from "./ChangePasswordCard.jsx";
 
 // Form profil generik. `fields`: [{ name, label, type: "text"|"textarea"|"tags", required, hint, readOnly }]
 export default function ProfileForm({ title, subtitle, fields }) {
@@ -75,8 +76,12 @@ export default function ProfileForm({ title, subtitle, fields }) {
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-xl font-bold text-[#212121]">{form.company_name || "Nama Perusahaan"}</h2>
-                <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                  ✓ Akun HR Terverifikasi
+                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                  form.is_verified
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                    : "bg-amber-50 border-amber-200 text-amber-800"
+                }`}>
+                  {form.is_verified ? "✓ Perusahaan Terverifikasi" : "● Akun HR Aktif"}
                 </span>
               </div>
               <p className="text-xs text-[#616161] mt-0.5">{form.industry || "Industri Belum Diisi"} • {form.address || "Lokasi Belum Diisi"}</p>
@@ -119,6 +124,8 @@ export default function ProfileForm({ title, subtitle, fields }) {
           </div>
         </form>
       </Card>
+
+      <ChangePasswordCard />
     </div>
   );
 }

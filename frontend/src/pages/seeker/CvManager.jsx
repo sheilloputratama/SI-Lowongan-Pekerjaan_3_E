@@ -4,10 +4,11 @@ import { api } from "../../api/client.js";
 import { Alert, Card, ConfirmDialog, Empty, PageTitle, Spinner, btnGhost, btnPrimary } from "../../components/ui.jsx";
 import { fmtDate, validateCv } from "../../utils.js";
 
-export default function CvManager() {
+export default function CvManager({ embedded = false }) {
   const [cvs, setCvs] = useState(null);
   const [msg, setMsg] = useState({ type: "", text: "" });
   const [uploading, setUploading] = useState(false);
+  const [downloadingId, setDownloadingId] = useState("");
   const [toDelete, setToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [drag, setDrag] = useState(false);
@@ -29,6 +30,14 @@ export default function CvManager() {
     finally { setUploading(false); if (inputRef.current) inputRef.current.value = ""; }
   };
 
+  const download = async (cv) => {
+    setDownloadingId(cv.id);
+    setMsg({ type: "", text: "" });
+    try { await api.downloadCv(cv.id, cv.file_name); }
+    catch (e) { setMsg({ type: "error", text: e.message }); }
+    finally { setDownloadingId(""); }
+  };
+
   const confirmDelete = async () => {
     setDeleting(true);
     try { await api.deleteCv(toDelete.id); setMsg({ type: "success", text: "CV dihapus" }); await load(); }
@@ -37,17 +46,20 @@ export default function CvManager() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      {/* BREADCRUMB */}
-      <nav className="flex items-center gap-2 text-xs text-[#616161]">
-        <Link to="/" className="hover:text-[#1976d2] transition flex items-center gap-1">
-          <span>🏠</span> Beranda
-        </Link>
-        <span>/</span>
-        <span className="font-semibold text-[#212121]">Manajemen Berkas CV</span>
-      </nav>
+    <div className={embedded ? "space-y-6" : "mx-auto max-w-3xl space-y-6"}>
+      {!embedded && (
+        <>
+          <nav className="flex items-center gap-2 text-xs text-[#616161]">
+            <Link to="/" className="hover:text-[#1976d2] transition flex items-center gap-1">
+              <span>🏠</span> Beranda
+            </Link>
+            <span>/</span>
+            <span className="font-semibold text-[#212121]">Manajemen Berkas CV</span>
+          </nav>
 
-      <PageTitle title="Berkas CV Saya" subtitle="Unggah berkas CV (PDF atau DOCX maks. 2 MB). Berkas terbaru otomatis dijadikan acuan analisis kecocokan AI." />
+          <PageTitle title="Berkas CV Saya" subtitle="Unggah berkas CV (PDF atau DOCX maks. 2 MB). Berkas terbaru otomatis dijadikan acuan analisis kecocokan AI." />
+        </>
+      )}
 
       <div
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
@@ -75,6 +87,11 @@ export default function CvManager() {
                 </div>
                 <div className="flex items-center gap-2">
                   {i === 0 && <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800">Dipakai untuk pencocokan</span>}
+                  {cv.has_file && (
+                    <button className={btnGhost} disabled={downloadingId === cv.id} onClick={() => download(cv)}>
+                      {downloadingId === cv.id ? "Mengunduh..." : "Unduh"}
+                    </button>
+                  )}
                   <button className={`${btnGhost} text-red-600`} onClick={() => setToDelete(cv)}>Hapus</button>
                 </div>
               </div>

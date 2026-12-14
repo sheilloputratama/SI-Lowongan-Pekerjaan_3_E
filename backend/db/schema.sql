@@ -1,5 +1,5 @@
 -- Skema Database MySQL untuk SI Lowongan Kerja
--- Diselaraskan dengan erd_7tabel .drawio dan backend/server.js (termasuk fitur AI commit 78e2062)
+-- Diselaraskan dengan erd_7tabel .drawio, fitur AI, bookmark lowongan, dan notifikasi
 
 CREATE DATABASE IF NOT EXISTS si_lowongan_kerja
   CHARACTER SET utf8mb4
@@ -14,6 +14,10 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash VARCHAR(255) NOT NULL,
   full_name VARCHAR(255) NOT NULL,
   phone VARCHAR(50) NOT NULL DEFAULT '',
+  address TEXT NULL,
+  education VARCHAR(255) NOT NULL DEFAULT '',
+  skills TEXT NULL,
+  summary TEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -25,6 +29,7 @@ CREATE TABLE IF NOT EXISTS companies (
   address TEXT NULL,
   description TEXT NULL,
   website VARCHAR(255) NOT NULL DEFAULT '',
+  is_verified TINYINT(1) NOT NULL DEFAULT 0,
   CONSTRAINT fk_companies_user
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
@@ -106,4 +111,28 @@ CREATE TABLE IF NOT EXISTS poster_scans (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   CONSTRAINT fk_poster_job
     FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS saved_jobs (
+  id VARCHAR(36) PRIMARY KEY,
+  user_id VARCHAR(36) NOT NULL,
+  job_id VARCHAR(36) NOT NULL,
+  saved_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_saved_job_user (user_id, job_id),
+  CONSTRAINT fk_saved_jobs_user
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_saved_jobs_job
+    FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id VARCHAR(36) PRIMARY KEY,
+  user_id VARCHAR(36) NOT NULL,
+  title VARCHAR(255) NOT NULL,
+  message TEXT NOT NULL,
+  link VARCHAR(255) NULL,
+  is_read TINYINT(1) NOT NULL DEFAULT 0,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_notifications_user
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;

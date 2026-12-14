@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client.js";
 import { useAuth } from "../context/AuthContext.jsx";
-import { Alert, Card, ConfirmDialog, MatchDetail, Spinner, Tags, btnPrimary, inputCls } from "../components/ui.jsx";
+import { Alert, Card, ConfirmDialog, MatchDetail, Spinner, Tags, btnGhost, btnPrimary, inputCls } from "../components/ui.jsx";
 import { splitReq } from "../utils.js";
 
 export default function JobDetail() {
@@ -14,6 +14,7 @@ export default function JobDetail() {
   const [msg, setMsg] = useState({ type: "", text: "" });
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [bookmarking, setBookmarking] = useState(false);
   const [similarJobs, setSimilarJobs] = useState([]);
 
   useEffect(() => {
@@ -35,6 +36,24 @@ export default function JobDetail() {
       setCvId(list[0]?.id || "");
     }).catch(() => {});
   }, [user]);
+
+  const toggleBookmark = async () => {
+    if (!job || user?.role !== "seeker") return;
+    setBookmarking(true);
+    try {
+      if (job.bookmarked) {
+        await api.removeBookmark(job.id);
+        setJob({ ...job, bookmarked: false });
+      } else {
+        await api.addBookmark(job.id);
+        setJob({ ...job, bookmarked: true });
+      }
+    } catch (e) {
+      setMsg({ type: "error", text: e.message });
+    } finally {
+      setBookmarking(false);
+    }
+  };
 
   const submit = async () => {
     setBusy(true);
@@ -76,8 +95,22 @@ export default function JobDetail() {
                 {job.company_name ? job.company_name.charAt(0).toUpperCase() : "P"}
               </div>
               <div className="flex-1">
-                <h1 className="text-2xl sm:text-3xl font-bold text-[#212121]">{job.title}</h1>
-                <p className="text-sm font-medium text-[#1976d2] mt-0.5">{job.company_name}</p>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h1 className="text-2xl sm:text-3xl font-bold text-[#212121]">{job.title}</h1>
+                    <p className="text-sm font-medium text-[#1976d2] mt-0.5">{job.company_name}</p>
+                  </div>
+                  {user?.role === "seeker" && (
+                    <button
+                      type="button"
+                      disabled={bookmarking}
+                      onClick={toggleBookmark}
+                      className={`${btnGhost} text-xs py-1.5 px-3 gap-1.5 ${job.bookmarked ? "border-[#1976d2] bg-[#eaf3fc] text-[#1976d2]" : ""}`}
+                    >
+                      <span>{job.bookmarked ? "★ Tersimpan" : "☆ Simpan Lowongan"}</span>
+                    </button>
+                  )}
+                </div>
                 <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-[#616161]">
                   <span>📍 {job.location}</span>
                   <span>•</span>

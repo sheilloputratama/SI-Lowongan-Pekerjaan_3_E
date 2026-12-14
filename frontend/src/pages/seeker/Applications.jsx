@@ -28,24 +28,27 @@ function Timeline({ app }) {
   );
 }
 
-export default function Applications() {
+export default function Applications({ embedded = false }) {
   const [apps, setApps] = useState(null);
   const [error, setError] = useState("");
 
   useEffect(() => { api.myApplications().then(setApps).catch((e) => setError(e.message)); }, []);
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      {/* BREADCRUMB */}
-      <nav className="flex items-center gap-2 text-xs text-[#616161]">
-        <Link to="/" className="hover:text-[#1976d2] transition flex items-center gap-1">
-          <span>🏠</span> Beranda
-        </Link>
-        <span>/</span>
-        <span className="font-semibold text-[#212121]">Riwayat Lamaran Saya</span>
-      </nav>
+    <div className={embedded ? "space-y-6" : "mx-auto max-w-4xl space-y-6"}>
+      {!embedded && (
+        <>
+          <nav className="flex items-center gap-2 text-xs text-[#616161]">
+            <Link to="/" className="hover:text-[#1976d2] transition flex items-center gap-1">
+              <span>🏠</span> Beranda
+            </Link>
+            <span>/</span>
+            <span className="font-semibold text-[#212121]">Riwayat Lamaran Saya</span>
+          </nav>
 
-      <PageTitle title="Riwayat & Status Lamaran" subtitle="Pantau tahap seleksi dari setiap lamaran yang telah Anda kirimkan ke perusahaan." />
+          <PageTitle title="Riwayat & Status Lamaran" subtitle="Pantau tahap seleksi dari setiap lamaran yang telah Anda kirimkan ke perusahaan." />
+        </>
+      )}
       <Alert>{error}</Alert>
       {!apps && !error ? <Spinner /> : apps && apps.length === 0 ? (
         <Empty>Belum ada lamaran. <Link to="/jobs" className="text-[#1976d2] font-semibold hover:underline">Cari Lowongan</Link></Empty>
